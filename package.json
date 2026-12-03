@@ -1,5 +1,5 @@
 {
-  "name": "bb-plugin-peer-line",
+  "name": "bb-plugin-peers-line",
   "version": "0.1.0",
   "type": "module",
   "keywords": [
@@ -14,7 +14,7 @@
     "bbPluginSdk": ">=0.6.216"
   },
   "bb": {
-    "name": "Peer Line",
+    "name": "Peers Line",
     "description": "A sidebar thread list with three lines per thread: the project and status, the title, and the machine and agent. This computer's threads and, with the Peers plugin, other computers' threads, newest first.",
     "branding": {
       "icon": "./assets/icon.svg"
@@ -41,7 +41,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/eiei114/bb-plugin-peer-line.git"
+    "url": "https://github.com/eiei114/bb-plugin-peers-line.git"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

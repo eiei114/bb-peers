@@ -1,4 +1,4 @@
-# bb-plugin-peer-line
+# bb-plugin-peers-line
 
 Part of the Peers family of [bb](https://github.com/get-bb/bb) plugins.
 
@@ -21,14 +21,14 @@ is already open here is listed once.
 ## Setup
 
 ```sh
-bb plugin install peer-line@bb-community   # or: bb plugin install .
+bb plugin install peers-line@bb-community   # or: bb plugin install .
 ```
 
 bb uses it as the sidebar's thread list when no other list plugin is
 installed. To pick it or switch back: Settings → Appearance → Thread list, or
 
 ```sh
-bb settings ui set sidebar.threadListProvider peer-line/peer-line
+bb settings ui set sidebar.threadListProvider peers-line/peers-line
 bb settings ui set sidebar.threadListProvider thread-list/thread-list
 ```
 
