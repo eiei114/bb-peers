@@ -344,7 +344,18 @@ const ThreadRowView = memo(function ThreadRowView({
   );
 });
 
-function ActionButton({ icon, label, onClick }: { icon: string; label: string; onClick: () => void }) {
+function ActionButton({
+  icon,
+  label,
+  showLabel = false,
+  onClick,
+}: {
+  icon: string;
+  label: string;
+  /** Show the label next to the icon, not only as a tooltip. */
+  showLabel?: boolean;
+  onClick: () => void;
+}) {
   return (
     <button
       type="button"
@@ -355,9 +366,13 @@ function ActionButton({ icon, label, onClick }: { icon: string; label: string; o
         event.stopPropagation();
         onClick();
       }}
-      className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+      className={cn(
+        "flex h-6 items-center justify-center gap-1 rounded text-muted-foreground hover:bg-accent hover:text-foreground",
+        showLabel ? "px-1.5 text-xs" : "w-6",
+      )}
     >
-      <Icon name={icon} className="size-3.5" />
+      <Icon name={icon} className="size-3.5 shrink-0" />
+      {showLabel ? <span className="whitespace-nowrap">{label}</span> : null}
     </button>
   );
 }
@@ -388,13 +403,13 @@ function RowActions({
     >
       {row.section === "main" ? (
         <>
-          <ActionButton icon="Check" label={LABELS.settle} onClick={() => onSettle(true)} />
+          <ActionButton icon="Check" label={LABELS.settle} showLabel onClick={() => onSettle(true)} />
           <ActionButton icon="AlarmClock" label={LABELS.snooze} onClick={() => onMenu(!menuOpen)} />
         </>
       ) : row.section === "snoozed" ? (
-        <ActionButton icon="AlarmClockOff" label={LABELS.unsnooze} onClick={() => onSnooze(null)} />
+        <ActionButton icon="AlarmClockOff" label={LABELS.unsnooze} showLabel onClick={() => onSnooze(null)} />
       ) : (
-        <ActionButton icon="Undo2" label={LABELS.unsettle} onClick={() => onSettle(false)} />
+        <ActionButton icon="Undo2" label={LABELS.unsettle} showLabel onClick={() => onSettle(false)} />
       )}
       {menuOpen ? (
         <div className="absolute right-0 top-7 z-20 w-40 rounded-md border border-border bg-popover p-1 text-sm shadow-md">
