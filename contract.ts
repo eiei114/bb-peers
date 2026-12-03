@@ -47,6 +47,8 @@ export const remoteThreadSchema = z.object({
   parentThreadId: z.string().nullable(),
   failure: z.string().nullable(),
   hasPendingInteraction: z.boolean(),
+  /** When the thread was archived; null when it is not. */
+  archivedAt: z.number().nullable(),
 });
 export type RemoteThread = z.infer<typeof remoteThreadSchema>;
 
@@ -179,5 +181,10 @@ export const rpcContract = defineRpcContract({
   threads_list: {
     input: serverRef.extend({ archived: z.boolean().optional() }),
     output: z.object({ threads: z.array(remoteThreadSchema) }),
+  },
+  /** Archive (with its child threads) or unarchive a thread on a peer. */
+  thread_archive: {
+    input: threadRef.extend({ archived: z.boolean() }),
+    output: z.object({ ok: z.boolean() }),
   },
 });

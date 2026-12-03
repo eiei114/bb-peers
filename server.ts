@@ -252,6 +252,13 @@ export default async function plugin(bb: BbPluginApi) {
       threads: await listThreads(await findPeer(serverId), archived ?? false),
     }),
     thread_mirror: async ({ serverId, threadId }) => mirrorThread(await findPeer(serverId), threadId),
+    thread_archive: async ({ serverId, threadId, archived }) => {
+      const peer = await findPeer(serverId);
+      await remoteRequest(peer, "POST", threadPath(threadId, archived ? "/archive-all" : "/unarchive"));
+      watcher.touch(peer.id);
+      bb.realtime.publish(PEERS_CHANGED, { serverId: peer.id, threadId: null } satisfies PeersChange);
+      return { ok: true };
+    },
     thread_targets: async ({ threadIds }) => {
       const targets: Record<string, ThreadTarget | null> = {};
       await Promise.all(
@@ -390,7 +397,11 @@ export default async function plugin(bb: BbPluginApi) {
           deletedAt?: number | null;
           archivedAt?: number | null;
         };
-        if (!thread.deletedAt && !thread.archivedAt) return { threadId: known, created: false };
+        if (!thread.deletedAt) {
+          // Settled (archived) here earlier: bring the same thread back.
+          if (thread.archivedAt) await bb.sdk.threads.unarchive({ threadId: known }).catch(() => undefined);
+          return { threadId: known, created: false };
+        }
       } catch {
         // the local thread is gone; open a new one
       }

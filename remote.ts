@@ -296,6 +296,7 @@ export function toRemoteThread(thread: Json, directory: ServerDirectory | undefi
           ? (str(failure.message) ?? str(failure.kind))
           : null,
     hasPendingInteraction: thread.hasPendingInteraction === true,
+    archivedAt: num(thread.archivedAt),
   };
 }
 
