@@ -1,7 +1,7 @@
 // Peers — frontend. A nav panel whose sidebar lists every peer server's
 // threads, and pages that show one remote thread (with approvals, questions,
 // files and model choice) or start a new one.
-import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   definePluginApp,
   experimental_THREAD_CONTEXT_SEGMENT_GROUPS as CONTEXT_GROUPS,
@@ -12,6 +12,8 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import { PEERS_PROVIDER_ID } from "./bridge/target";
 import type { PeerServer, RemoteThread, ThreadTarget, rpcContract } from "./contract";
+import { usePeerThreads, useThreadTargets } from "@/components/peers/data";
+import { AllMachinesThreadList } from "@/components/peers/thread-list";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
@@ -31,47 +33,9 @@ import {
 import { ThreadPage } from "@/components/peers/thread-page";
 
 const LIST_POLL_MS = 30_000;
-const LIST_LIVE_POLL_MS = 90_000;
 const LIST_MIN_GAP_MS = 1_500;
 
 // ---- Sidebar ----------------------------------------------------------------
-
-interface ServerThreads {
-  server: PeerServer;
-  threads: RemoteThread[] | null;
-  error: string | null;
-}
-
-function usePeerThreads() {
-  const rpc = useRpc<typeof rpcContract>();
-  const [state, setState] = useState<ServerThreads[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const load = useCallback(async () => {
-    try {
-      const { servers } = await rpc.call("servers_list", null);
-      const next = await Promise.all(
-        servers.map(async (server): Promise<ServerThreads> => {
-          if (!server.ok) return { server, threads: null, error: server.error };
-          try {
-            const { threads } = await rpc.call("threads_list", { serverId: server.id });
-            return { server, threads, error: null };
-          } catch (cause) {
-            return { server, threads: null, error: errorText(cause) };
-          }
-        }),
-      );
-      setState(next);
-      setError(null);
-    } catch (cause) {
-      setError(errorText(cause));
-    }
-  }, [rpc]);
-  const reload = useCoalescedLoader(load, LIST_MIN_GAP_MS);
-  const allLive = state !== null && state.length > 0 && state.every((entry) => entry.server.updates === "live");
-  usePolling(reload, allLive ? LIST_LIVE_POLL_MS : LIST_POLL_MS);
-  usePeersChanges(() => reload());
-  return { state, error, reload };
-}
 
 function ThreadRow({
   thread,
@@ -308,44 +272,6 @@ function PeersPage({ subPath }: { subPath: string }) {
 
 // ---- Where a local Peers thread runs ------------------------------------------
 
-// Threads on the Peers provider are ordinary threads here; their model names
-// the peer server they run on. One cache serves every row and composer.
-const targetCache = new Map<string, ThreadTarget>();
-const targetLoading = new Set<string>();
-const targetListeners = new Set<() => void>();
-
-function useThreadTargets(threadIds: readonly string[]): ReadonlyMap<string, ThreadTarget> {
-  const rpc = useRpc<typeof rpcContract>();
-  const [version, bump] = useReducer((count: number) => count + 1, 0);
-  useEffect(() => {
-    targetListeners.add(bump);
-    return () => {
-      targetListeners.delete(bump);
-    };
-  }, []);
-  const key = threadIds.join(",");
-  useEffect(() => {
-    const missing = key === "" ? [] : key.split(",").filter((id) => !targetCache.has(id) && !targetLoading.has(id));
-    if (missing.length === 0) return;
-    for (const id of missing) targetLoading.add(id);
-    rpc
-      .call("thread_targets", { threadIds: missing })
-      .then(({ targets }) => {
-        for (const id of missing) {
-          const target = targets[id];
-          if (target !== null && target !== undefined) targetCache.set(id, target);
-        }
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        for (const id of missing) targetLoading.delete(id);
-        for (const listener of targetListeners) listener();
-      });
-  }, [key, rpc]);
-  // A fresh map per change, so consumers that compare by identity re-render.
-  return useMemo(() => new Map(targetCache), [version, key]);
-}
-
 function targetText(target: ThreadTarget | undefined): string {
   if (target === undefined) return "Peer";
   return [target.serverLabel, target.providerName ?? target.providerId].filter(Boolean).join(" · ");
@@ -370,16 +296,28 @@ export default definePluginApp((app) => {
     experimental_sidebar: PeersSidebar,
   });
 
+  // The sidebar's thread list with every machine's threads in it, newest
+  // first (Settings → Appearance → Thread list).
+  app.slots.experimental_threadList({
+    id: "all-machines",
+    title: "All machines",
+    description: "This computer's threads and its peers', newest first, with each thread's project, machine and agent.",
+    component: AllMachinesThreadList,
+  });
+
   // The machine a Peers thread runs on, on its row in the thread list.
   app.slots.experimental_threadRowMetadata<ReadonlyMap<string, ThreadTarget>>({
     id: "peer-machine",
     order: 0,
     useData: ({ threads }) => {
-      const ids = useMemo(
-        () => threads.filter((thread) => thread.providerId === PEERS_PROVIDER_ID).map((thread) => thread.id),
+      const wanted = useMemo(
+        () =>
+          threads
+            .filter((thread) => thread.providerId === PEERS_PROVIDER_ID)
+            .map((thread) => ({ id: thread.id, version: thread.updatedAt })),
         [threads],
       );
-      return useThreadTargets(ids);
+      return useThreadTargets(wanted);
     },
     component: ({ thread, data }) => {
       if (thread.providerId !== PEERS_PROVIDER_ID) return null;
@@ -399,7 +337,8 @@ export default definePluginApp((app) => {
       return state.status === "ready" && state.thread.providerId === PEERS_PROVIDER_ID;
     },
     summary: ({ threadId }) => {
-      const targets = useThreadTargets([threadId]);
+      const wanted = useMemo(() => [{ id: threadId }], [threadId]);
+      const targets = useThreadTargets(wanted);
       const text = targetText(targets.get(threadId));
       return <MachineLabel text={text} title={`Runs on ${text}`} />;
     },

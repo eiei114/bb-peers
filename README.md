@@ -13,8 +13,16 @@ computer.
   server's threads with bb's status dots. Click one and it opens as an
   ordinary thread here (created on first open), with its history, and you
   keep talking to it. Anything typed on the other computer shows up here too.
+- **All machines thread list**: the sidebar lists this computer's threads and
+  every peer's in one list, newest first. Each row shows the project, the
+  title, the machine and the agent; click a peer's thread to open it here.
+  bb picks it as the sidebar's thread list when no other list plugin is
+  installed; switch back under Settings → Appearance, or with
+  `bb settings ui set sidebar.threadListProvider thread-list/thread-list`.
 - Every Peers thread shows which computer it runs on, on its row in the
   thread list and above its composer.
+- Videos you attach also go as still frames (taken with this computer's
+  `ffmpeg`, when it has one), so the agent on the other computer can see them.
 - The Peers view (eye icon on a row) reads a peer thread without opening it
   here; **+** next to a server starts a new thread there with the project,
   machine, checkout or worktree, agent, model, reasoning and permissions you

@@ -11,6 +11,9 @@ agent keeps running on the other computer.
 - A **Peers** panel listing every peer server's threads, newest first, with
   bb's status dots. Click one to open it here as an ordinary thread with its
   history and keep talking to it.
+- An **All machines** thread list for the sidebar: this computer's threads and
+  every peer's in one list, newest first, each row showing the project, the
+  machine and the agent.
 - Each Peers thread shows which computer it runs on, in the thread list and
   above the composer.
 - A read-only Peers view of any peer thread, and **+** to start a new thread

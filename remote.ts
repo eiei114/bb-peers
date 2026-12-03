@@ -276,12 +276,14 @@ export function toRemoteThread(thread: Json, directory: ServerDirectory | undefi
   const hostId = str(thread.environmentHostId);
   const runtime = isObject(thread.runtime) ? thread.runtime : null;
   const failure = runtime?.failure;
+  const createdAt = num(thread.createdAt) ?? 0;
   return {
     id: str(thread.id) ?? "",
     title: str(thread.title) ?? str(thread.titleFallback) ?? "Untitled thread",
     status: str(thread.status) ?? "idle",
     indicator: indicatorFor(thread),
     updatedAt: num(thread.updatedAt) ?? num(thread.createdAt) ?? 0,
+    activityAt: Math.max(num(thread.statusChangedAt) ?? 0, createdAt) || (num(thread.updatedAt) ?? 0),
     projectId,
     projectName: projectId === null ? null : (directory?.projects.get(projectId)?.name ?? null),
     providerId: str(thread.providerId),

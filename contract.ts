@@ -36,6 +36,8 @@ export const remoteThreadSchema = z.object({
   status: z.string(),
   indicator: indicatorSchema,
   updatedAt: z.number(),
+  /** When the thread last started or finished work (reading it does not count). */
+  activityAt: z.number(),
   projectId: z.string().nullable(),
   projectName: z.string().nullable(),
   providerId: z.string().nullable(),
@@ -174,6 +176,8 @@ export const threadTargetSchema = z.object({
   providerId: z.string().nullable(),
   providerName: z.string().nullable(),
   model: z.string().nullable(),
+  /** The peer thread this one follows; null until the peer has created it. */
+  remoteThreadId: z.string().nullable(),
 });
 export type ThreadTarget = z.infer<typeof threadTargetSchema>;
 

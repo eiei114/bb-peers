@@ -42,6 +42,7 @@ import {
   AUTO_MODEL_ID,
   PEERS_PROVIDER_ID,
   attachMessage,
+  decodeProviderThreadId,
   decodeTarget,
   encodeTarget,
   matchProject,
@@ -551,17 +552,53 @@ export default async function plugin(bb: BbPluginApi) {
     }
   }
 
+  /**
+   * The peer thread a local Peers thread follows: recorded when it was opened
+   * from the peer's list, else read from the provider thread id the bridge
+   * reported (which names it once the peer has created it).
+   */
+  async function remoteThreadOf(threadId: string): Promise<{ serverId: string; remoteThreadId: string } | null> {
+    const known = await bb.storage.kv.get<{ serverId: string; remoteThreadId: string }>(`mirror-of:${threadId}`);
+    if (known !== null && typeof known === "object" && typeof known.remoteThreadId === "string") return known;
+    const page = (await bb.sdk.threads.events.list({
+      threadId,
+      types: ["thread/identity", "turn/started", "thread/started"],
+      order: "desc",
+      limit: "1",
+    })) as unknown;
+    const events = asArray(page, "events");
+    const data = events[0]?.data;
+    const providerThreadId =
+      data !== null && typeof data === "object" && typeof (data as { providerThreadId?: unknown }).providerThreadId === "string"
+        ? (data as { providerThreadId: string }).providerThreadId
+        : null;
+    const decoded = providerThreadId === null ? null : decodeProviderThreadId(providerThreadId);
+    if (decoded === null || decoded.remoteThreadId === null) return null;
+    const found = { serverId: decoded.serverId, remoteThreadId: decoded.remoteThreadId };
+    await bb.storage.kv.set(`mirror-of:${threadId}`, found);
+    return found;
+  }
+
   async function targetOf(threadId: string): Promise<ThreadTarget | null> {
     const options = (await bb.sdk.threads.defaultExecutionOptions({ threadId })) as { model?: unknown } | null;
     const model = typeof options?.model === "string" ? options.model : null;
     const target = decodeTarget(model);
+    const remote = await remoteThreadOf(threadId).catch(() => null);
+    const remoteThreadId = remote?.remoteThreadId ?? null;
     const all = await peers();
     const peer =
       target !== null ? all.find((candidate) => candidate.id === target.serverId) : model === AUTO_MODEL_ID ? all[0] : undefined;
     if (peer === undefined) {
       return target === null
         ? null
-        : { serverId: target.serverId, serverLabel: target.serverId, providerId: target.providerId, providerName: null, model: target.model };
+        : {
+            serverId: target.serverId,
+            serverLabel: target.serverId,
+            providerId: target.providerId,
+            providerName: null,
+            model: target.model,
+            remoteThreadId,
+          };
     }
     const label = (await directoryOf(peer))?.label ?? hostOf(peer.url);
     return {
@@ -570,6 +607,7 @@ export default async function plugin(bb: BbPluginApi) {
       providerId: target?.providerId ?? null,
       providerName: target === null ? null : await providerNameOf(peer, target.providerId),
       model: target?.model ?? null,
+      remoteThreadId,
     };
   }
 
@@ -666,6 +704,7 @@ export default async function plugin(bb: BbPluginApi) {
     } as unknown as Parameters<typeof bb.sdk.threads.spawn>[0]);
     const threadId = spawnedThreadId(created);
     await bb.storage.kv.set(key, threadId);
+    await bb.storage.kv.set(`mirror-of:${threadId}`, { serverId: peer.id, remoteThreadId });
     return { threadId, created: true };
   }
 
