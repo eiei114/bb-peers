@@ -36,7 +36,13 @@ import { LABELS, fill, language, relativeIn, useLanguage } from "@/lib/i18n";
 import type { Messages } from "@/lib/messages/en";
 import { cn } from "@/lib/utils";
 
+/**
+ * A row's height until one is measured. Rows are measured because bb sets
+ * bigger text on phones; a fixed height let them overlap there.
+ */
 const ROW_HEIGHT = 70;
+/** The space between rows. */
+const ROW_GAP = 2;
 const HEADER_HEIGHT = 32;
 const MORE_HEIGHT = 32;
 const OVERSCAN_PX = 600;
@@ -401,7 +407,7 @@ function ThreadRowView({
     <div
       className={cn(
         // The row's link lies underneath; only the buttons here take clicks.
-        "pointer-events-none relative flex h-full flex-col justify-center gap-0.5 rounded-md px-2 py-1.5",
+        "pointer-events-none relative flex h-full flex-col justify-center gap-0.5 rounded-md px-2 py-1",
         active ? "bg-accent text-accent-foreground" : "group-hover/peers-line-row:bg-accent/60",
         opening && "opacity-60",
         quiet && status === "working" && "opacity-70 transition-opacity group-hover/peers-line-row:opacity-100",
@@ -641,6 +647,45 @@ function SectionHeader({
   );
 }
 
+/** A row to measure: every line filled, with Japanese text since its font can make a line taller. */
+const PROBE_ROW: Row = {
+  key: "probe",
+  title: "Ag あ",
+  projectName: "Ag あ",
+  machineName: "Ag あ",
+  providerId: null,
+  indicator: "none",
+  unread: false,
+  working: false,
+  at: 0,
+  local: null,
+  peer: null,
+  target: { localThreadId: null, peer: null },
+  archived: false,
+  settledAt: 0,
+  section: "main",
+  snoozeUntil: null,
+  wokeAt: null,
+};
+
+/** The space a row takes: the probe row's height and the gap, following bb's text sizes. */
+function useRowHeight(probe: HTMLElement | null): number {
+  const [height, setHeight] = useState(ROW_HEIGHT);
+  useLayoutEffect(() => {
+    if (probe === null) return;
+    const update = (content: number) => {
+      // A hidden sidebar measures 0; keep the last height.
+      if (content > 0) setHeight(Math.ceil(content) + ROW_GAP);
+    };
+    update(probe.offsetHeight);
+    // The border box is the layout size, unchanged by a transform such as the sidebar sliding in.
+    const observer = new ResizeObserver(([entry]) => update(entry?.borderBoxSize?.[0]?.blockSize ?? probe.offsetHeight));
+    observer.observe(probe);
+    return () => observer.disconnect();
+  }, [probe]);
+  return height;
+}
+
 /** The part of the list (in px from its top) that is on screen, with a margin. */
 function useViewport(scrollElement: HTMLElement, list: HTMLElement | null) {
   const [view, setView] = useState({ top: 0, bottom: 2_000 });
@@ -700,6 +745,8 @@ export function PeersLineThreadList({ activeThreadId, onNavigate, experimental_s
   const nav = useBbNavigate();
   const [opening, setOpening] = useState<string | null>(null);
   const [list, setList] = useState<HTMLDivElement | null>(null);
+  const [probe, setProbe] = useState<HTMLDivElement | null>(null);
+  const rowHeight = useRowHeight(probe);
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [pending, setPending] = useState<ReadonlyMap<string, Pending>>(new Map());
@@ -860,12 +907,12 @@ export function PeersLineThreadList({ activeThreadId, onNavigate, experimental_s
   const layout = useMemo(() => {
     let top = 0;
     return items.map((item) => {
-      const height = item.kind === "row" ? ROW_HEIGHT : item.kind === "header" ? HEADER_HEIGHT : MORE_HEIGHT;
+      const height = item.kind === "row" ? rowHeight : item.kind === "header" ? HEADER_HEIGHT : MORE_HEIGHT;
       const entry = { item, top, height };
       top += height;
       return entry;
     });
-  }, [items]);
+  }, [items, rowHeight]);
   const totalHeight = layout.length === 0 ? 0 : layout[layout.length - 1]!.top + layout[layout.length - 1]!.height;
   const view = useViewport(experimental_scrollElement, list);
   const visible = layout.filter((entry) => entry.top + entry.height >= view.top && entry.top <= view.bottom);
@@ -982,6 +1029,18 @@ export function PeersLineThreadList({ activeThreadId, onNavigate, experimental_s
         <p className="px-2 py-2 text-xs text-muted-foreground">{LABELS.empty}</p>
       ) : null}
       <div ref={setList} className="relative" style={{ height: totalHeight }}>
+        <div ref={setProbe} aria-hidden className="pointer-events-none invisible absolute inset-x-0 top-0">
+          <ThreadRowView
+            row={PROBE_ROW}
+            active={false}
+            opening={false}
+            providerName={null}
+            provider={null}
+            actions={null}
+            menuOpen={false}
+            onDismissWoke={() => undefined}
+          />
+        </div>
         {visible.map(({ item, top, height }) => {
           if (item.kind === "header") {
             return (
@@ -1023,7 +1082,7 @@ export function PeersLineThreadList({ activeThreadId, onNavigate, experimental_s
             <div
               key={row.key}
               className="group/peers-line-row absolute inset-x-0"
-              style={{ top, height: height - 2, zIndex: menuOpen ? 30 : undefined }}
+              style={{ top, height: height - ROW_GAP, zIndex: menuOpen ? 30 : undefined }}
             >
               {row.local !== null ? (
                 <ThreadActionsContextMenu thread={row.local}>
