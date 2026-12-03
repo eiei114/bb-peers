@@ -19,6 +19,7 @@
     "branding": {
       "icon": "./assets/icon.svg"
     },
+    "server": "./server.ts",
     "app": "./app.tsx"
   },
   "bbMarketplace": {
