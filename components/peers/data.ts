@@ -1,4 +1,4 @@
-// Data hooks shared by the Peers sidebar and the all-machines thread list.
+// Data hooks for the Peers sidebar and for showing where a thread runs.
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import { useRpc } from "@get-bb/plugin-sdk/app";
 import type { PeerServer, RemoteThread, ThreadTarget, rpcContract } from "@/contract";
@@ -112,10 +112,4 @@ export function useThreadTargets(
     for (const [id, cached] of targetCache) if (cached.target !== null) map.set(id, cached.target);
     return map;
   }, [revision, key]);
-}
-
-/** Remember a thread opened from a peer's list before its target is read. */
-export function rememberMirror(localThreadId: string, target: ThreadTarget): void {
-  targetCache.set(localThreadId, { target, version: Number.MAX_SAFE_INTEGER });
-  for (const listener of targetListeners) listener();
 }

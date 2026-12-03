@@ -15,7 +15,7 @@
   },
   "bb": {
     "name": "Peers",
-    "description": "See and drive the threads of other bb servers this machine has joined: a sidebar of their threads, a conversation view with follow-ups, and `bb peers` for agents.",
+    "description": "Connect this bb to the bb on your other computers with an invite code, and open their threads here as ordinary threads that keep running on their own computer.",
     "branding": {
       "icon": "./assets/icon.svg",
       "experimental_icons": {
@@ -61,7 +61,7 @@
     "tailwind-merge": "^3.7.0",
     "vaul": "^1.1.2"
   },
-  "description": "See and drive the threads of other bb servers this machine has joined, from this bb.",
+  "description": "Connect the bb on your computers with an invite code and open each other's threads as ordinary threads.",
   "license": "MIT",
   "repository": {
     "type": "git",

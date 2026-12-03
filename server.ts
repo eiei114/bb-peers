@@ -1,43 +1,26 @@
-// Peers — see and drive the threads of other bb servers this machine is
-// enrolled in, from this bb's UI and CLI.
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { basename, extname, join } from "node:path";
+// Peers — run threads on the other bb servers this machine is connected to,
+// as ordinary threads here: the Peers agent, opening a peer's thread here,
+// and where each such thread runs.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { extractVideoFrames, isVideo } from "./lib/video-frames";
 import { PEERS_CHANGED, rpcContract } from "./contract";
-import type {
-  AttachmentUpload,
-  PeerServer,
-  PeersChange,
-  RemoteThread,
-  Resolution,
-  ThreadTarget,
-  TimelineRow,
-} from "./contract";
+import type { PeerServer, PeersChange, RemoteThread, ThreadTarget } from "./contract";
 import {
   DirectoryCache,
-  RemoteError,
   asArray,
   discoverPeers,
   hostOf,
   machinesDir,
-  olderCursorOf,
   remoteRequest,
   serverInfo,
   spawnedThreadId,
-  textInput,
   toExecutionOptions,
-  toInteractions,
-  toProjects,
   toRemoteThread,
-  toTimelineRows,
   unwrapThread,
-  uploadAttachment,
   webSocketHeaders,
   webSocketUrl,
   type PeerCredential,
 } from "./remote";
+import { createConnect } from "./connect";
 import {
   AUTO_MODEL_ID,
   PEERS_PROVIDER_ID,
@@ -52,8 +35,6 @@ import {
 export { rpcContract };
 
 const THREAD_PAGE = 80;
-const TIMELINE_SEGMENTS = 30;
-const WATCH_LEASE_MS = 3 * 60_000;
 const PING_MS = 25_000;
 const REDISCOVER_MS = 60_000;
 const PUBLISH_DEBOUNCE_MS = 350;
@@ -64,30 +45,11 @@ const RECONNECT_MAX_MS = 120_000;
 // instead, but only while someone is looking at that peer.
 const POLL_TICK_MS = 1_000;
 const INTEREST_MS = 2 * 60_000;
-const POLL_THREAD_MS = 2_000;
-const POLL_LIST_WATCHING_MS = 4_000;
 const POLL_LIST_MS = 8_000;
 const POLL_ERROR_BACKOFF_MS = 15_000;
-const POLL_MAX_THREADS = 5;
 
 function errorText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
-}
-
-interface ExecutionChoice {
-  providerId?: string;
-  model?: string;
-  reasoningLevel?: string;
-  permissionMode?: string;
-}
-
-function executionFields(choice: ExecutionChoice): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (choice.providerId) out.providerId = choice.providerId;
-  if (choice.model) out.model = choice.model;
-  if (choice.reasoningLevel) out.reasoningLevel = choice.reasoningLevel;
-  if (choice.permissionMode) out.permissionMode = choice.permissionMode;
-  return out;
 }
 
 export default async function plugin(bb: BbPluginApi) {
@@ -266,162 +228,6 @@ export default async function plugin(bb: BbPluginApi) {
     return listed ?? unwrapThread(await remoteRequest(peer, "GET", threadPath(threadId)));
   }
 
-  async function viewThread(peer: PeerCredential, threadId: string) {
-    watcher.watch(peer.id, threadId);
-    const dirInfo = await directoryOf(peer);
-    const query = new URLSearchParams({ segmentLimit: String(TIMELINE_SEGMENTS) });
-    const [threadBody, timeline, interactionsBody] = await Promise.all([
-      fetchThread(peer, threadId),
-      remoteRequest(peer, "GET", threadPath(threadId, `/timeline?${query}`)),
-      remoteRequest(peer, "GET", threadPath(threadId, "/interactions")).catch(() => []),
-    ]);
-    const interactions = toInteractions(interactionsBody);
-    const thread = toRemoteThread(
-      interactions.length > 0 ? { ...threadBody, hasPendingInteraction: true } : threadBody,
-      dirInfo,
-    );
-    return {
-      server: info(peer, null),
-      thread,
-      rows: toTimelineRows(asArray(timeline, "rows")),
-      olderCursor: olderCursorOf(timeline),
-      interactions,
-      webUrl: `${peer.url}/threads/${encodeURIComponent(threadId)}`,
-    };
-  }
-
-  async function olderRows(
-    peer: PeerCredential,
-    threadId: string,
-    cursor: { anchorSeq: number; anchorId: string },
-  ) {
-    const query = new URLSearchParams({
-      segmentLimit: String(TIMELINE_SEGMENTS),
-      beforeAnchorSeq: String(cursor.anchorSeq),
-      beforeAnchorId: cursor.anchorId,
-    });
-    const timeline = await remoteRequest(peer, "GET", threadPath(threadId, `/timeline?${query}`));
-    return { rows: toTimelineRows(asArray(timeline, "rows")), olderCursor: olderCursorOf(timeline) };
-  }
-
-  async function turnDetails(
-    peer: PeerCredential,
-    threadId: string,
-    turn: { turnId: string; sourceSeqStart: number; sourceSeqEnd: number },
-  ): Promise<TimelineRow[]> {
-    // Pages come newest first; walk back a bounded number of them.
-    const pages: TimelineRow[][] = [];
-    let before: string | null = null;
-    for (let page = 0; page < 8; page += 1) {
-      const query = new URLSearchParams({
-        turnId: turn.turnId,
-        sourceSeqStart: String(turn.sourceSeqStart),
-        sourceSeqEnd: String(turn.sourceSeqEnd),
-      });
-      if (before !== null) query.set("beforeCursor", before);
-      const body = await remoteRequest(
-        peer,
-        "GET",
-        threadPath(threadId, `/timeline/turn-summary-details?${query}`),
-      );
-      pages.unshift(toTimelineRows(asArray(body, "rows")));
-      const next =
-        body !== null && typeof body === "object" ? (body as { olderCursor?: unknown }).olderCursor : null;
-      if (typeof next !== "string" || next === "") break;
-      before = next;
-    }
-    return pages.flat();
-  }
-
-  async function projectIdOf(peer: PeerCredential, threadId: string): Promise<string> {
-    const thread = unwrapThread(await remoteRequest(peer, "GET", threadPath(threadId)));
-    const projectId = typeof thread.projectId === "string" ? thread.projectId : null;
-    if (projectId === null) throw new Error("This thread has no project to upload attachments to");
-    return projectId;
-  }
-
-  /** Still frames of a video, uploaded beside it, and a line saying what they are. */
-  async function videoStills(peer: PeerCredential, projectId: string, file: AttachmentUpload) {
-    const dir = await mkdtemp(join(tmpdir(), "peers-video-"));
-    try {
-      const path = join(dir, basename(file.name) || "video");
-      await writeFile(path, Buffer.from(file.dataBase64, "base64"));
-      const stills = await extractVideoFrames(path, file.name, dir);
-      if (stills === null) return [];
-      const items = [];
-      for (const frame of stills.frames) items.push(await uploadAttachment(peer, projectId, frame));
-      return [...items, ...textInput(stills.note)];
-    } finally {
-      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
-    }
-  }
-
-  async function buildInput(
-    peer: PeerCredential,
-    projectId: string | (() => Promise<string>),
-    text: string,
-    attachments: AttachmentUpload[] | undefined,
-  ) {
-    const input = textInput(text);
-    if (attachments !== undefined && attachments.length > 0) {
-      const project = typeof projectId === "string" ? projectId : await projectId();
-      for (const file of attachments) {
-        input.push(await uploadAttachment(peer, project, file));
-        if (isVideo(file.name, file.mimeType)) input.push(...(await videoStills(peer, project, file)));
-      }
-    }
-    if (input.length === 0) throw new Error("Nothing to send");
-    return input;
-  }
-
-  async function send(
-    peer: PeerCredential,
-    threadId: string,
-    text: string,
-    attachments?: AttachmentUpload[],
-    choice: ExecutionChoice = {},
-  ): Promise<string> {
-    const input = await buildInput(peer, () => projectIdOf(peer, threadId), text, attachments);
-    // "auto" starts a turn when the thread is idle and queues behind a running
-    // one, like sending from bb's own composer.
-    const body = await remoteRequest(peer, "POST", threadPath(threadId, "/send"), {
-      input,
-      mode: "auto",
-      ...executionFields(choice),
-    });
-    const delivery =
-      body !== null && typeof body === "object" ? (body as { delivery?: unknown }).delivery : undefined;
-    return typeof delivery === "string" ? delivery : "sent";
-  }
-
-  async function stop(peer: PeerCredential, threadId: string) {
-    await remoteRequest(peer, "POST", threadPath(threadId, "/stop"));
-  }
-
-  async function markRead(peer: PeerCredential, threadId: string) {
-    await remoteRequest(peer, "POST", threadPath(threadId, "/read"));
-  }
-
-  async function resolveInteraction(
-    peer: PeerCredential,
-    threadId: string,
-    interactionId: string,
-    resolution: Resolution,
-  ) {
-    // bb requires grantedPermissions on allow decisions, null when the
-    // request grants nothing.
-    const body =
-      "decision" in resolution && resolution.decision !== "deny"
-        ? { decision: resolution.decision, grantedPermissions: resolution.grantedPermissions ?? null }
-        : resolution;
-    await remoteRequest(
-      peer,
-      "POST",
-      threadPath(threadId, `/interactions/${encodeURIComponent(interactionId)}/resolve`),
-      body,
-    );
-  }
-
   async function executionOptions(
     peer: PeerCredential,
     args: { projectId?: string; hostId?: string; providerId?: string },
@@ -433,95 +239,18 @@ export default async function plugin(bb: BbPluginApi) {
     return toExecutionOptions(await remoteRequest(peer, "GET", `/api/v1/system/execution-options?${query}`));
   }
 
-  interface SpawnArgs extends ExecutionChoice {
-    projectId: string;
-    prompt: string;
-    title?: string;
-    hostId?: string;
-    workspace?: "project-default" | "checkout" | "worktree";
-    attachments?: AttachmentUpload[];
-  }
-
-  function environmentFor(args: SpawnArgs) {
-    const workspace = args.workspace ?? "project-default";
-    if (args.hostId === undefined || args.hostId === "") {
-      if (workspace === "project-default") return { type: "project-default" };
-      throw new Error("Pick a machine to choose how the workspace is set up");
-    }
-    return {
-      type: "host",
-      hostId: args.hostId,
-      workspace:
-        workspace === "worktree"
-          ? { type: "managed-worktree", baseBranch: { kind: "default" } }
-          : { type: "unmanaged", path: null },
-    };
-  }
-
-  async function spawn(peer: PeerCredential, args: SpawnArgs): Promise<string> {
-    const input = await buildInput(peer, args.projectId, args.prompt, args.attachments);
-    const body = await remoteRequest(peer, "POST", "/api/v1/threads", {
-      projectId: args.projectId,
-      environment: environmentFor(args),
-      input,
-      origin: "sdk",
-      originKind: null,
-      startedOnBehalfOf: null,
-      ...(args.title === undefined || args.title === "" ? {} : { title: args.title }),
-      ...executionFields(args),
-    });
-    const threadId = spawnedThreadId(body);
-    watcher.watch(peer.id, threadId);
-    return threadId;
-  }
-
-  async function output(peer: PeerCredential, threadId: string): Promise<string> {
-    const body = await remoteRequest(peer, "GET", threadPath(threadId, "/output"));
-    if (body !== null && typeof body === "object") {
-      const value = (body as { output?: unknown }).output;
-      if (typeof value === "string") return value;
-    }
-    return "";
-  }
-
-  async function waitIdle(peer: PeerCredential, threadId: string, timeoutMs: number): Promise<RemoteThread> {
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      const thread = toRemoteThread(await fetchThread(peer, threadId), directory.peek(peer.id));
-      const working = thread.indicator === "runtime" || thread.indicator === "queued-waiting";
-      if (!working) return thread;
-      if (Date.now() >= deadline) {
-        throw new Error(`Thread ${threadId} is still ${thread.status} after ${Math.round(timeoutMs / 1000)}s`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 3000));
-    }
-  }
+  const connect = createConnect(bb, {
+    peers,
+    dir,
+    changed: (serverId) => bb.realtime.publish(PEERS_CHANGED, { serverId, threadId: null } satisfies PeersChange),
+  });
 
   bb.rpc.register(rpcContract, {
+    ...connect.handlers,
     servers_list: async () => ({ servers: await listServers() }),
     threads_list: async ({ serverId, archived }) => ({
       threads: await listThreads(await findPeer(serverId), archived ?? false),
     }),
-    thread_view: async ({ serverId, threadId }) => viewThread(await findPeer(serverId), threadId),
-    thread_older: async ({ serverId, threadId, cursor }) => olderRows(await findPeer(serverId), threadId, cursor),
-    turn_details: async ({ serverId, threadId, turnId, sourceSeqStart, sourceSeqEnd }) => ({
-      rows: await turnDetails(await findPeer(serverId), threadId, { turnId, sourceSeqStart, sourceSeqEnd }),
-    }),
-    thread_send: async ({ serverId, threadId, text, attachments, ...choice }) => ({
-      delivery: await send(await findPeer(serverId), threadId, text, attachments, choice),
-    }),
-    thread_stop: async ({ serverId, threadId }) => {
-      await stop(await findPeer(serverId), threadId);
-      return { ok: true };
-    },
-    thread_mark_read: async ({ serverId, threadId }) => {
-      await markRead(await findPeer(serverId), threadId);
-      return { ok: true };
-    },
-    interaction_resolve: async ({ serverId, threadId, interactionId, resolution }) => {
-      await resolveInteraction(await findPeer(serverId), threadId, interactionId, resolution);
-      return { ok: true };
-    },
     thread_mirror: async ({ serverId, threadId }) => mirrorThread(await findPeer(serverId), threadId),
     thread_targets: async ({ threadIds }) => {
       const targets: Record<string, ThreadTarget | null> = {};
@@ -536,13 +265,6 @@ export default async function plugin(bb: BbPluginApi) {
       );
       return { targets };
     },
-    projects_list: async ({ serverId }) => ({
-      projects: toProjects(await directory.get(await findPeer(serverId), true)),
-    }),
-    execution_options: async ({ serverId, ...args }) => executionOptions(await findPeer(serverId), args),
-    thread_spawn: async ({ serverId, ...args }) => ({
-      threadId: await spawn(await findPeer(serverId), args),
-    }),
   });
 
   // ---- Where local Peers threads run (sidebar badge, composer segment) -----
@@ -692,9 +414,9 @@ export default async function plugin(bb: BbPluginApi) {
           gitRemoteUrl: typeof remoteProject?.gitRemoteUrl === "string" ? remoteProject.gitRemoteUrl : null,
         },
       );
-      if (local === undefined) {
-        throw new Error(`No project here matches "${projectName}". Add the same repository as a project on this bb first.`);
-      }
+      // No matching project here: the thread still runs on the peer, so the
+      // personal project can hold it.
+      local ??= { id: PERSONAL_PROJECT_ID };
     }
     const model = await peerModelOf(peer, remoteThreadId, providerId, remoteProjectId);
     if (model === null) throw new Error("Could not tell which model that thread runs on");
@@ -723,322 +445,36 @@ export default async function plugin(bb: BbPluginApi) {
   bb.background.service("peer-watch", {
     start: (signal) => watcher.run(signal, peers),
   });
+  bb.background.service("invite-sweep", {
+    start: (signal) => connect.run(signal),
+  });
 
   // ---- `bb peers` -------------------------------------------------------
-  const usage = [
-    "Usage:",
-    "  bb peers servers [--json]",
-    "  bb peers threads <server> [--archived] [--json]",
-    "  bb peers projects <server> [--json]",
-    "  bb peers show <server> <thread-id> [--json]",
-    "  bb peers output <server> <thread-id>",
-    "  bb peers tell <server> <thread-id> [--model <id>] [--file <path>]... <message...>",
-    "  bb peers spawn <server> --project <project-id> [--title <t>] [--machine <host-id>] [--worktree]",
-    "                [--provider <id>] [--model <id>] [--reasoning <level>] [--permission <mode>]",
-    "                [--file <path>]... <prompt...>",
-    "  bb peers wait <server> <thread-id> [--timeout <seconds>] [--json]",
-    "  bb peers requests <server> <thread-id> [--json]",
-    "  bb peers approve <server> <thread-id> <request-id> [--session]",
-    "  bb peers deny <server> <thread-id> <request-id>",
-    "  bb peers answer <server> <thread-id> <request-id> <answer> [<answer>...]   (one per question; comma-separate multi-select)",
-    "  bb peers stop <server> <thread-id>",
-    "",
-    "<server> is a peer server's id, its machine name, or a unique part of either.",
-    "--file paths are read on the machine running this bb server.",
-  ].join("\n");
-
-  function takeOption(args: string[], name: string): string | undefined {
-    const index = args.indexOf(name);
-    if (index === -1) return undefined;
-    const value = args[index + 1];
-    args.splice(index, value === undefined ? 1 : 2);
-    return value;
-  }
-
-  function takeOptions(args: string[], name: string): string[] {
-    const values: string[] = [];
-    for (let value = takeOption(args, name); value !== undefined; value = takeOption(args, name)) values.push(value);
-    return values;
-  }
-
-  const MIME_BY_EXT: Record<string, string> = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".gif": "image/gif",
-    ".webp": "image/webp",
-    ".txt": "text/plain",
-    ".md": "text/markdown",
-    ".json": "application/json",
-    ".pdf": "application/pdf",
-    ".log": "text/plain",
-  };
-
-  /** Read files named on the command line (paths on the machine running this bb server). */
-  async function filesFromPaths(paths: string[]): Promise<AttachmentUpload[] | undefined> {
-    if (paths.length === 0) return undefined;
-    return Promise.all(
-      paths.map(async (path) => {
-        const info = await stat(path);
-        if (info.size > 25 * 1024 * 1024) throw new Error(`${path} is larger than 25 MB`);
-        return {
-          name: basename(path),
-          mimeType: MIME_BY_EXT[extname(path).toLowerCase()] ?? "application/octet-stream",
-          dataBase64: (await readFile(path)).toString("base64"),
-        };
-      }),
-    );
-  }
-
-  function takeFlag(args: string[], name: string): boolean {
-    const index = args.indexOf(name);
-    if (index === -1) return false;
-    args.splice(index, 1);
-    return true;
-  }
-
-  function formatThread(thread: RemoteThread): string {
-    const where = [thread.projectName, thread.machineName].filter(Boolean).join(" · ");
-    const waiting = thread.hasPendingInteraction ? "  [needs input]" : "";
-    return `${thread.id}  ${thread.status.padEnd(7)}  ${thread.title}${where === "" ? "" : `  (${where})`}${waiting}`;
-  }
-
+  // Threads on other machines are ordinary threads here (Peers agent), so
+  // agents use `bb thread`; this only says which servers are connected.
   bb.cli.register({
     name: "peers",
-    summary: "See and drive threads on other bb servers this machine has joined",
-    commands: [
-      { name: "servers", summary: "List peer servers", usage: "bb peers servers [--json]" },
-      { name: "threads", summary: "List a peer server's threads", usage: "bb peers threads <server> [--archived] [--json]" },
-      { name: "projects", summary: "List a peer server's projects and machines", usage: "bb peers projects <server> [--json]" },
-      { name: "show", summary: "Show a remote thread's conversation", usage: "bb peers show <server> <thread-id> [--json]" },
-      { name: "output", summary: "Print a remote thread's final output", usage: "bb peers output <server> <thread-id>" },
-      { name: "tell", summary: "Send a follow-up to a remote thread", usage: "bb peers tell <server> <thread-id> <message...>" },
-      { name: "spawn", summary: "Start a thread on a peer server", usage: "bb peers spawn <server> --project <project-id> <prompt...>" },
-      { name: "wait", summary: "Wait until a remote thread stops working", usage: "bb peers wait <server> <thread-id> [--timeout <seconds>]" },
-      { name: "requests", summary: "List a remote thread's pending approvals and questions", usage: "bb peers requests <server> <thread-id>" },
-      { name: "approve", summary: "Approve a remote thread's pending request", usage: "bb peers approve <server> <thread-id> <request-id> [--session]" },
-      { name: "deny", summary: "Deny a remote thread's pending request", usage: "bb peers deny <server> <thread-id> <request-id>" },
-      { name: "answer", summary: "Answer a remote thread's pending question", usage: "bb peers answer <server> <thread-id> <request-id> <answer...>" },
-      { name: "stop", summary: "Stop a remote thread", usage: "bb peers stop <server> <thread-id>" },
-    ],
+    summary: "List the other bb servers this machine is connected to",
+    commands: [{ name: "servers", summary: "List peer servers", usage: "bb peers servers [--json]" }],
     async run(argv) {
       const args = [...argv];
-      const json = takeFlag(args, "--json");
-      const archived = takeFlag(args, "--archived");
-      const [command, ...params] = args;
-      const ok = (value: unknown, text: string) => ({
-        exitCode: 0,
-        stdout: json ? JSON.stringify(value, null, 2) : text,
-      });
-      const fail = (message: string) => ({ exitCode: 1, stderr: message });
+      const json = args.includes("--json");
+      const [command] = args.filter((arg) => arg !== "--json");
+      if (command !== "servers") {
+        return { exitCode: command === undefined || command === "help" ? 0 : 1, stdout: "Usage: bb peers servers [--json]" };
+      }
       try {
-        switch (command) {
-          case undefined:
-          case "help":
-          case "--help":
-          case "-h":
-            return { exitCode: 0, stdout: usage };
-          case "servers": {
-            const servers = await listServers();
-            if (servers.length === 0) return ok(servers, `No peer servers in ${dir}.`);
-            return ok(
-              servers,
-              servers
-                .map((server) => `${server.id}  ${server.label}  ${server.ok ? "ok" : `error: ${server.error}`}`)
-                .join("\n"),
-            );
-          }
-          case "threads": {
-            const [ref] = params;
-            if (ref === undefined) break;
-            const threads = await listThreads(await findPeer(ref), archived);
-            return ok(threads, threads.length === 0 ? "No threads." : threads.map(formatThread).join("\n"));
-          }
-          case "projects": {
-            const [ref] = params;
-            if (ref === undefined) break;
-            const projects = toProjects(await directory.get(await findPeer(ref), true));
-            return ok(
-              projects,
-              projects
-                .map((project) => {
-                  const machines = project.sources
-                    .map((source) => `${source.machineName} (${source.hostId})${source.isDefault ? "*" : ""}`)
-                    .join(", ");
-                  return `${project.id}  ${project.name}  [${machines}]`;
-                })
-                .join("\n"),
-            );
-          }
-          case "show": {
-            const [ref, threadId] = params;
-            if (ref === undefined || threadId === undefined) break;
-            const view = await viewThread(await findPeer(ref), threadId);
-            const lines = [formatThread(view.thread), view.webUrl, ""];
-            for (const row of view.rows) {
-              if (row.kind === "user") lines.push(`> ${row.text.replace(/\n/gu, "\n> ")}`, "");
-              else if (row.kind === "assistant") lines.push(row.text, "");
-              else if (row.title !== null) {
-                lines.push(`[${row.kind}] ${row.title}${row.status === null ? "" : ` (${row.status})`}`);
-              }
-            }
-            for (const interaction of view.interactions) {
-              lines.push("", `! ${interaction.id}  ${interaction.title}`);
-              if (interaction.detail !== "") lines.push(interaction.detail);
-              for (const question of interaction.questions) lines.push(`? ${question.prompt}`);
-            }
-            return ok(view, lines.join("\n").trimEnd());
-          }
-          case "output": {
-            const [ref, threadId] = params;
-            if (ref === undefined || threadId === undefined) break;
-            return { exitCode: 0, stdout: await output(await findPeer(ref), threadId) };
-          }
-          case "tell": {
-            const options = [...params];
-            const model = takeOption(options, "--model");
-            const files = await filesFromPaths(takeOptions(options, "--file"));
-            const [ref, threadId, ...words] = options;
-            const message = words.join(" ").trim();
-            if (ref === undefined || threadId === undefined || (message === "" && files === undefined)) break;
-            const delivery = await send(await findPeer(ref), threadId, message, files, { model });
-            return ok({ delivery }, delivery === "queued" ? `Queued for ${threadId}` : `Sent to ${threadId}`);
-          }
-          case "spawn": {
-            const options = [...params];
-            const projectId = takeOption(options, "--project");
-            const title = takeOption(options, "--title");
-            const hostId = takeOption(options, "--machine");
-            const providerId = takeOption(options, "--provider");
-            const model = takeOption(options, "--model");
-            const reasoningLevel = takeOption(options, "--reasoning");
-            const permissionMode = takeOption(options, "--permission");
-            const worktree = takeFlag(options, "--worktree");
-            const attachments = await filesFromPaths(takeOptions(options, "--file"));
-            const [ref, ...words] = options;
-            const prompt = words.join(" ").trim();
-            if (ref === undefined || projectId === undefined || (prompt === "" && attachments === undefined)) break;
-            const peer = await findPeer(ref);
-            const threadId = await spawn(peer, {
-              projectId,
-              prompt,
-              title,
-              hostId,
-              workspace: hostId === undefined ? "project-default" : worktree ? "worktree" : "checkout",
-              providerId,
-              model,
-              reasoningLevel,
-              permissionMode,
-              attachments,
-            });
-            const webUrl = `${peer.url}/threads/${threadId}`;
-            return ok({ threadId, webUrl }, `Started ${threadId}\n${webUrl}`);
-          }
-          case "wait": {
-            const options = [...params];
-            const timeout = Number(takeOption(options, "--timeout") ?? "600");
-            const [ref, threadId] = options;
-            if (ref === undefined || threadId === undefined || !Number.isFinite(timeout)) break;
-            const thread = await waitIdle(await findPeer(ref), threadId, timeout * 1000);
-            return ok(thread, formatThread(thread));
-          }
-          case "requests": {
-            const [ref, threadId] = params;
-            if (ref === undefined || threadId === undefined) break;
-            const body = await remoteRequest(await findPeer(ref), "GET", threadPath(threadId, "/interactions"));
-            const list = toInteractions(body);
-            return ok(
-              list,
-              list.length === 0
-                ? "No pending requests."
-                : list
-                    .map((item) =>
-                      [
-                        `${item.id}  ${item.kind}  ${item.title}`,
-                        item.detail,
-                        ...item.questions.map(
-                          (question) =>
-                            `? ${question.prompt}${question.options.length === 0 ? "" : ` [${question.options.map((option) => option.label).join(" / ")}]`}`,
-                        ),
-                      ]
-                        .filter((line) => line !== "")
-                        .join("\n"),
-                    )
-                    .join("\n\n"),
-            );
-          }
-          case "approve":
-          case "deny": {
-            const options = [...params];
-            const session = takeFlag(options, "--session");
-            const [ref, threadId, interactionId] = options;
-            if (ref === undefined || threadId === undefined || interactionId === undefined) break;
-            const peer = await findPeer(ref);
-            const pending = toInteractions(
-              await remoteRequest(peer, "GET", threadPath(threadId, "/interactions")),
-            ).find((item) => item.id === interactionId);
-            if (pending === undefined) return fail(`No pending request ${interactionId} on ${threadId}`);
-            if (pending.kind !== "approval") {
-              return fail(`${interactionId} is a ${pending.kind}; answer it in the Peers page`);
-            }
-            const resolution: Resolution =
-              command === "deny"
-                ? { decision: "deny" }
-                : {
-                    decision:
-                      session && pending.decisions.includes("allow_for_session") ? "allow_for_session" : "allow_once",
-                    grantedPermissions: pending.grantedPermissions ?? null,
-                  };
-            await resolveInteraction(peer, threadId, interactionId, resolution);
-            return ok({ ok: true }, command === "deny" ? `Denied ${interactionId}` : `Approved ${interactionId}`);
-          }
-          case "answer": {
-            const [ref, threadId, interactionId, ...answers] = params;
-            if (ref === undefined || threadId === undefined || interactionId === undefined || answers.length === 0) break;
-            const peer = await findPeer(ref);
-            const pending = toInteractions(
-              await remoteRequest(peer, "GET", threadPath(threadId, "/interactions")),
-            ).find((item) => item.id === interactionId);
-            if (pending === undefined) return fail(`No pending request ${interactionId} on ${threadId}`);
-            if (pending.kind !== "user_question") return fail(`${interactionId} is not a question; use approve or deny`);
-            if (answers.length !== pending.questions.length) {
-              return fail(`${interactionId} has ${pending.questions.length} question(s); give one answer for each, in order`);
-            }
-            const resolved: Record<string, { selected: string[]; freeText?: string }> = {};
-            pending.questions.forEach((question, index) => {
-              const raw = answers[index] ?? "";
-              const parts = question.multiSelect ? raw.split(",").map((part) => part.trim()) : [raw.trim()];
-              const selected: string[] = [];
-              const free: string[] = [];
-              for (const part of parts) {
-                const option = question.options.find(
-                  (item) => item.value.toLowerCase() === part.toLowerCase() || item.label.toLowerCase() === part.toLowerCase(),
-                );
-                if (option !== undefined) selected.push(option.value);
-                else if (part !== "") free.push(part);
-              }
-              if (free.length > 0 && !question.allowFreeText && question.options.length > 0) {
-                throw new Error(`"${free.join(", ")}" is not a choice for "${question.prompt}"`);
-              }
-              resolved[question.id] = {
-                selected: selected.slice(0, 4),
-                ...(free.length === 0 ? {} : { freeText: free.join(", ") }),
-              };
-            });
-            await resolveInteraction(peer, threadId, interactionId, { kind: "user_answer", answers: resolved });
-            return ok({ ok: true }, `Answered ${interactionId}`);
-          }
-          case "stop": {
-            const [ref, threadId] = params;
-            if (ref === undefined || threadId === undefined) break;
-            await stop(await findPeer(ref), threadId);
-            return ok({ ok: true }, `Stopped ${threadId}`);
-          }
-        }
-        return fail(usage);
+        const servers = await listServers();
+        if (json) return { exitCode: 0, stdout: JSON.stringify(servers, null, 2) };
+        if (servers.length === 0) return { exitCode: 0, stdout: `No peer servers in ${dir}.` };
+        return {
+          exitCode: 0,
+          stdout: servers
+            .map((server) => `${server.id}  ${server.label}  ${server.ok ? "ok" : `error: ${server.error}`}`)
+            .join("\n"),
+        };
       } catch (cause) {
-        if (cause instanceof RemoteError || cause instanceof Error) return fail(cause.message);
-        return fail(errorText(cause));
+        return { exitCode: 1, stderr: errorText(cause) };
       }
     },
   });
@@ -1052,28 +488,21 @@ interface Connection {
   attempt: number;
   timer: ReturnType<typeof setTimeout> | null;
   peer: PeerCredential;
-  subscribed: Set<string>;
   /** Fallback polling state, used while the stream is down. */
   polling: boolean;
   listPrint: Map<string, string> | null;
-  seqs: Map<string, number>;
   nextListAt: number;
-  nextThreadsAt: number;
 }
 
 type SocketCtor = new (url: string, init: { headers: Record<string, string> }) => WebSocket;
 
 /**
- * Keeps one change stream per peer server open and turns its thread events
- * into debounced `peers-changed` signals for the page. The list stream is
- * always on; a thread's detail stream is on while someone looks at it
- * (each `thread_view` renews a short lease). When a stream is down it polls
- * the thread list and the watched threads' timeline position instead, and
- * signals the same way.
+ * Keeps one change stream per peer server open and turns its thread-list
+ * events into debounced `peers-changed` signals for the pages. When a stream
+ * is down it polls the thread list instead, while someone is looking.
  */
 class PeerWatcher {
   private readonly connections = new Map<string, Connection>();
-  private readonly leases = new Map<string, Map<string, number>>();
   private readonly pending = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly interest = new Map<string, number>();
   private stopped = false;
@@ -1087,18 +516,6 @@ class PeerWatcher {
   /** Someone is looking at this peer's threads; keep its fallback polling on. */
   touch(peerId: string): void {
     this.interest.set(peerId, Date.now() + INTEREST_MS);
-  }
-
-  watch(peerId: string, threadId: string): void {
-    this.touch(peerId);
-    let threads = this.leases.get(peerId);
-    if (threads === undefined) {
-      threads = new Map();
-      this.leases.set(peerId, threads);
-    }
-    threads.set(threadId, Date.now() + WATCH_LEASE_MS);
-    const connection = this.connections.get(peerId);
-    if (connection !== undefined) this.syncSubscriptions(connection);
   }
 
   async run(signal: AbortSignal, discover: () => Promise<PeerCredential[]>): Promise<void> {
@@ -1126,12 +543,9 @@ class PeerWatcher {
             attempt: 0,
             timer: null,
             peer,
-            subscribed: new Set(),
             polling: false,
             listPrint: null,
-            seqs: new Map(),
             nextListAt: 0,
-            nextThreadsAt: 0,
           };
           this.connections.set(peer.id, connection);
           this.connect(connection);
@@ -1143,10 +557,7 @@ class PeerWatcher {
     await refresh();
     const ticker = setInterval(() => {
       void refresh();
-      for (const connection of this.connections.values()) {
-        this.ping(connection);
-        this.syncSubscriptions(connection);
-      }
+      for (const connection of this.connections.values()) this.ping(connection);
     }, Math.min(PING_MS, REDISCOVER_MS));
     const poller = setInterval(() => {
       for (const connection of this.connections.values()) void this.pollChanges(connection);
@@ -1176,13 +587,11 @@ class PeerWatcher {
       return;
     }
     connection.socket = socket;
-    connection.subscribed = new Set();
     socket.addEventListener("open", () => {
       if (connection.socket !== socket) return;
       connection.live = true;
       connection.attempt = 0;
       this.send(connection, { type: "subscribe", targets: [{ kind: "thread-list" }] });
-      this.syncSubscriptions(connection);
       this.signal({ serverId: connection.peer.id, threadId: null }, 0);
     });
     socket.addEventListener("message", (event) => {
@@ -1202,13 +611,6 @@ class PeerWatcher {
     });
   }
 
-  private activeLeases(peerId: string): string[] {
-    const now = Date.now();
-    const leases = this.leases.get(peerId);
-    if (leases === undefined) return [];
-    return [...leases.entries()].filter(([, until]) => until > now).map(([threadId]) => threadId);
-  }
-
   /** Fallback change detection for a peer whose stream is down. */
   private async pollChanges(connection: Connection): Promise<void> {
     if (this.stopped || connection.live || connection.polling) return;
@@ -1216,64 +618,33 @@ class PeerWatcher {
     const now = Date.now();
     if ((this.interest.get(peerId) ?? 0) <= now) {
       connection.listPrint = null;
-      connection.seqs.clear();
       return;
     }
-    const watched = this.activeLeases(peerId).slice(0, POLL_MAX_THREADS);
-    const dueList = now >= connection.nextListAt;
-    const dueThreads = watched.length > 0 && now >= connection.nextThreadsAt;
-    if (!dueList && !dueThreads) return;
+    if (now < connection.nextListAt) return;
     connection.polling = true;
     try {
-      if (dueList) {
-        const query = new URLSearchParams({ limit: "80", archived: "false", hasParent: "false" });
-        const rows = asArray(await remoteRequest(connection.peer, "GET", `/api/v1/threads?${query}`), "threads");
-        const next = new Map<string, string>();
-        for (const row of rows) {
-          if (typeof row.id !== "string") continue;
-          next.set(
-            row.id,
-            [row.status, row.updatedAt, row.lastReadAt, row.hasPendingInteraction, row.queuedWork, row.title, row.visibility]
-              .map((value) => JSON.stringify(value ?? null))
-              .join("|"),
-          );
-        }
-        const previous = connection.listPrint;
-        connection.listPrint = next;
-        if (previous !== null) {
-          const changed = [...next.entries()]
-            .filter(([id, print]) => previous.get(id) !== print)
-            .map(([id]) => id);
-          const removed = [...previous.keys()].some((id) => !next.has(id));
-          if (changed.length > 0 || removed) this.signal({ serverId: peerId, threadId: null });
-          for (const id of changed.slice(0, 20)) this.signal({ serverId: peerId, threadId: id });
-        }
-        connection.nextListAt = Date.now() + (watched.length > 0 ? POLL_LIST_WATCHING_MS : POLL_LIST_MS);
+      const query = new URLSearchParams({ limit: "80", archived: "false", hasParent: "false" });
+      const rows = asArray(await remoteRequest(connection.peer, "GET", `/api/v1/threads?${query}`), "threads");
+      const next = new Map<string, string>();
+      for (const row of rows) {
+        if (typeof row.id !== "string") continue;
+        next.set(
+          row.id,
+          [row.status, row.updatedAt, row.lastReadAt, row.hasPendingInteraction, row.queuedWork, row.title, row.visibility]
+            .map((value) => JSON.stringify(value ?? null))
+            .join("|"),
+        );
       }
-      if (dueThreads) {
-        for (const threadId of watched) {
-          const query = new URLSearchParams({ segmentLimit: "1", deferContent: "true" });
-          const timeline = await remoteRequest(
-            connection.peer,
-            "GET",
-            `/api/v1/threads/${encodeURIComponent(threadId)}/timeline?${query}`,
-          );
-          const maxSeq =
-            timeline !== null && typeof timeline === "object" ? (timeline as { maxSeq?: unknown }).maxSeq : undefined;
-          if (typeof maxSeq !== "number") continue;
-          const previous = connection.seqs.get(threadId);
-          connection.seqs.set(threadId, maxSeq);
-          if (previous !== undefined && previous !== maxSeq) this.signal({ serverId: peerId, threadId });
-        }
-        for (const threadId of connection.seqs.keys()) {
-          if (!watched.includes(threadId)) connection.seqs.delete(threadId);
-        }
-        connection.nextThreadsAt = Date.now() + POLL_THREAD_MS;
+      const previous = connection.listPrint;
+      connection.listPrint = next;
+      if (previous !== null) {
+        const changed = [...next.entries()].some(([id, print]) => previous.get(id) !== print);
+        const removed = [...previous.keys()].some((id) => !next.has(id));
+        if (changed || removed) this.signal({ serverId: peerId, threadId: null });
       }
+      connection.nextListAt = Date.now() + POLL_LIST_MS;
     } catch {
-      const retry = Date.now() + POLL_ERROR_BACKOFF_MS;
-      connection.nextListAt = retry;
-      connection.nextThreadsAt = retry;
+      connection.nextListAt = Date.now() + POLL_ERROR_BACKOFF_MS;
     } finally {
       connection.polling = false;
     }
@@ -1314,26 +685,6 @@ class PeerWatcher {
 
   private ping(connection: Connection): void {
     this.send(connection, { type: "ping" });
-  }
-
-  private syncSubscriptions(connection: Connection): void {
-    if (!connection.live) return;
-    const now = Date.now();
-    const leases = this.leases.get(connection.peer.id) ?? new Map<string, number>();
-    const wanted = new Set<string>();
-    for (const [threadId, until] of leases) {
-      if (until > now) wanted.add(threadId);
-      else leases.delete(threadId);
-    }
-    const targets = (threadId: string) => [
-      { kind: "thread-detail", threadId },
-      { kind: "thread-timeline", threadId, segmentLimit: TIMELINE_SEGMENTS, deferContent: false },
-    ];
-    const add = [...wanted].filter((id) => !connection.subscribed.has(id));
-    const drop = [...connection.subscribed].filter((id) => !wanted.has(id));
-    if (add.length > 0) this.send(connection, { type: "subscribe", targets: add.flatMap(targets) });
-    if (drop.length > 0) this.send(connection, { type: "unsubscribe", targets: drop.flatMap(targets) });
-    connection.subscribed = wanted;
   }
 
   private onMessage(connection: Connection, data: unknown): void {

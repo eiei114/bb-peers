@@ -26,9 +26,9 @@
     "app.tsx",
     "contract.ts",
     "remote.ts",
+    "connect.ts",
     "bridge",
     "components",
-    "lib",
-    "hooks"
+    "lib"
   ]
 }

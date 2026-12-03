@@ -3,10 +3,9 @@
 // video, and the peer may not let it run ffmpeg). Uses this machine's ffmpeg;
 // without one the video is sent as it is.
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { homedir } from "node:os";
-import { delimiter, extname, join } from "node:path";
+import { extname, join } from "node:path";
+import { findTool } from "./find-tool";
 
 const VIDEO_EXTENSIONS = new Set([".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".wmv", ".mpg", ".mpeg", ".3gp"]);
 const MIN_FRAMES = 3;
@@ -36,34 +35,6 @@ export function displayName(storedName: string): string {
 export function isVideo(name: string, mimeType?: string | null): boolean {
   if (typeof mimeType === "string" && mimeType.toLowerCase().startsWith("video/")) return true;
   return VIDEO_EXTENSIONS.has(extname(name).toLowerCase());
-}
-
-/**
- * Where a tool lives: on the PATH of `env` (the user's shell environment when
- * bb passes one; bb's own processes often start without it), else in the
- * usual package-manager folders.
- */
-export function findTool(name: string, env: NodeJS.ProcessEnv = process.env): string | null {
-  const pathValue = env.PATH ?? env.Path ?? process.env.PATH ?? "";
-  const home = homedir();
-  const dirs = [
-    ...pathValue.split(delimiter),
-    ...(process.platform === "win32"
-      ? [
-          join(home, "scoop", "shims"),
-          join(env.LOCALAPPDATA ?? join(home, "AppData", "Local"), "Microsoft", "WinGet", "Links"),
-          "C:\\ProgramData\\chocolatey\\bin",
-        ]
-      : ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", join(home, ".local", "bin")]),
-  ].filter((dir) => dir !== "");
-  const names = process.platform === "win32" ? [`${name}.exe`, name] : [name];
-  for (const dir of dirs) {
-    for (const file of names) {
-      const candidate = join(dir, file);
-      if (existsSync(candidate)) return candidate;
-    }
-  }
-  return null;
 }
 
 function run(command: string, args: string[]): Promise<string> {

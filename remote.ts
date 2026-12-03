@@ -11,16 +11,15 @@
 import { readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type {
-  ExecutionOptions,
-  Indicator,
-  Interaction,
-  OlderCursor,
-  PeerServer,
-  RemoteProject,
-  RemoteThread,
-  TimelineRow,
-} from "./contract";
+import type { ExecutionOptions, Indicator, PeerServer, RemoteThread } from "./contract";
+
+/** Where a peer project is checked out: a machine of that server and a path on it. */
+export interface ProjectSource {
+  hostId: string;
+  machineName: string;
+  path: string | null;
+  isDefault: boolean;
+}
 
 const REQUEST_TIMEOUT_MS = 20_000;
 const UPLOAD_TIMEOUT_MS = 120_000;
@@ -185,7 +184,7 @@ export function asArray(value: unknown, key?: string): Json[] {
 interface ServerDirectory {
   label: string | null;
   machines: Map<string, string>;
-  projects: Map<string, { name: string; sources: RemoteProject["sources"] }>;
+  projects: Map<string, { name: string; sources: ProjectSource[] }>;
   fetchedAt: number;
 }
 
@@ -212,7 +211,7 @@ export class DirectoryCache {
       // The server's own machine has no route; joined machines have one.
       if (label === null && (host.route === null || host.route === undefined)) label = name;
     }
-    const projectMap = new Map<string, { name: string; sources: RemoteProject["sources"] }>();
+    const projectMap = new Map<string, { name: string; sources: ProjectSource[] }>();
     for (const project of asArray(projects, "projects")) {
       const id = str(project.id);
       if (id === null) continue;
@@ -228,7 +227,7 @@ export class DirectoryCache {
                 isDefault: source.isDefault === true,
               };
         })
-        .filter((source): source is RemoteProject["sources"][number] => source !== null);
+        .filter((source): source is ProjectSource => source !== null);
       projectMap.set(id, { name: str(project.name) ?? id, sources });
     }
     const entry = { label, machines, projects: projectMap, fetchedAt: Date.now() };
@@ -300,282 +299,6 @@ export function toRemoteThread(thread: Json, directory: ServerDirectory | undefi
   };
 }
 
-export function toProjects(directory: ServerDirectory): RemoteProject[] {
-  return [...directory.projects.entries()]
-    .map(([id, project]) => ({ id, name: project.name, sources: project.sources }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-}
-
-function clip(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max)}\n…` : text;
-}
-
-function baseRow(row: Json, index: number): Omit<TimelineRow, "kind"> {
-  return {
-    id: str(row.id) ?? `row-${index}`,
-    text: "",
-    title: null,
-    status: str(row.status),
-    createdAt: num(row.createdAt) ?? num(row.startedAt),
-    workKind: null,
-    command: null,
-    exitCode: null,
-    diff: null,
-    turn: null,
-    attachments: [],
-  };
-}
-
-function jsonText(value: unknown): string {
-  if (value === null || value === undefined) return "";
-  if (typeof value === "string") return value;
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
-}
-
-/** Names of a message's attachments: bb's summary object, or a plain list. */
-function attachmentNames(value: unknown): string[] {
-  if (isObject(value)) {
-    const names: string[] = [];
-    for (const detail of asArray(value.localFileDetails)) {
-      const name = str(detail.name) ?? str(detail.path);
-      if (name !== null) names.push(name);
-    }
-    const imagePaths = Array.isArray(value.localImagePaths) ? value.localImagePaths : [];
-    for (const path of imagePaths) if (typeof path === "string") names.push(path);
-    const imageUrls = Array.isArray(value.imageUrls) ? value.imageUrls : [];
-    for (const url of imageUrls) if (typeof url === "string") names.push(url);
-    if (names.length === 0) {
-      const files = num(value.localFiles) ?? 0;
-      const images = (num(value.localImages) ?? 0) + (num(value.webImages) ?? 0);
-      for (let index = 0; index < images; index += 1) names.push("image");
-      for (let index = 0; index < files; index += 1) names.push("file");
-    }
-    return names;
-  }
-  return asArray(value)
-    .map((attachment) => str(attachment.name) ?? str(attachment.path) ?? str(attachment.url))
-    .filter((name): name is string => name !== null);
-}
-
-function workRow(row: Json, index: number): TimelineRow {
-  const workKind = str(row.workKind) ?? "work";
-  const out: TimelineRow = { ...baseRow(row, index), kind: "work", workKind, title: workKind };
-  const approval = str(row.approvalStatus);
-  if (approval === "waiting_for_approval") out.status = "waiting for approval";
-  else if (approval === "denied") out.status = "denied";
-  switch (workKind) {
-    case "command": {
-      out.command = str(row.command);
-      out.title = str(row.description) ?? "Command";
-      out.text = clip(str(row.output) ?? str(row.outputPreview) ?? "", 20_000);
-      out.exitCode = num(row.exitCode);
-      break;
-    }
-    case "file-change": {
-      const change = isObject(row.change) ? row.change : {};
-      const path = str(change.path) ?? "file";
-      const stats = isObject(change.diffStats) ? change.diffStats : {};
-      out.title = `${str(change.kind) ?? "edit"} ${path}`;
-      out.diff = {
-        path,
-        patch: clip(str(change.diff) ?? "", 200_000),
-        added: num(stats.added) ?? 0,
-        removed: num(stats.removed) ?? 0,
-      };
-      out.text = [str(row.stdout), str(row.stderr)].filter(Boolean).join("\n");
-      break;
-    }
-    case "tool": {
-      out.title = str(row.toolName) ?? "Tool";
-      out.text = clip([jsonText(row.toolArgs), jsonText(row.output)].filter((part) => part !== "").join("\n\n"), 20_000);
-      break;
-    }
-    case "question": {
-      out.title = "Question";
-      out.status = str(row.lifecycle) ?? out.status;
-      const answers = isObject(row.answers) ? row.answers : {};
-      out.text = asArray(row.questions)
-        .map((question) => {
-          const id = str(question.id) ?? "";
-          const answer = isObject(answers[id]) ? (answers[id] as Json) : null;
-          const chosen = answer === null ? "" : [...(Array.isArray(answer.selected) ? answer.selected : []), answer.freeText].filter(Boolean).join(", ");
-          return `${str(question.prompt) ?? ""}${chosen === "" ? "" : `\n→ ${chosen}`}`;
-        })
-        .join("\n\n");
-      break;
-    }
-    case "approval": {
-      const target = isObject(row.target) ? row.target : {};
-      out.title = `Approval: ${str(target.toolName) ?? str(row.approvalKind) ?? "request"}`;
-      out.status = str(row.lifecycle) ?? out.status;
-      break;
-    }
-    case "file-read":
-    case "search":
-    case "web-search":
-    case "web-fetch": {
-      out.title = str(row.path) ?? str(row.query) ?? str(row.url) ?? workKind;
-      out.text = clip(jsonText(row.output ?? row.results ?? row.content ?? ""), 8_000);
-      break;
-    }
-    default: {
-      out.title = str(row.title) ?? str(row.toolName) ?? workKind;
-      out.text = clip(str(row.text) ?? str(row.output) ?? str(row.detail) ?? "", 8_000);
-    }
-  }
-  return out;
-}
-
-/** Flatten bb timeline rows into the shapes the page renders. */
-export function toTimelineRows(rows: Json[]): TimelineRow[] {
-  const out: TimelineRow[] = [];
-  rows.forEach((row, index) => {
-    const kind = str(row.kind);
-    if (kind === "conversation") {
-      out.push({
-        ...baseRow(row, index),
-        kind: str(row.role) === "user" ? "user" : "assistant",
-        text: str(row.text) ?? "",
-        status: null,
-        attachments: attachmentNames(row.attachments),
-      });
-    } else if (kind === "system") {
-      out.push({
-        ...baseRow(row, index),
-        kind: "system",
-        title: str(row.title) ?? str(row.systemKind) ?? "System",
-        text: clip(str(row.detail) ?? "", 4000),
-        status: str(row.systemKind) === "error" ? "error" : str(row.status),
-      });
-    } else if (kind === "work") {
-      out.push(workRow(row, index));
-    } else if (kind === "turn") {
-      const children = Array.isArray(row.children) ? asArray(row.children) : null;
-      const count = num(row.summaryCount) ?? children?.length ?? 0;
-      const turnId = str(row.turnId);
-      const seqStart = num(row.sourceSeqStart);
-      const seqEnd = num(row.sourceSeqEnd);
-      out.push({
-        ...baseRow(row, index),
-        kind: "turn",
-        title: count > 0 ? `Worked · ${count} steps` : "Worked",
-        createdAt: num(row.completedAt) ?? num(row.createdAt),
-        turn:
-          turnId === null || seqStart === null || seqEnd === null
-            ? null
-            : { turnId, sourceSeqStart: seqStart, sourceSeqEnd: seqEnd, summaryCount: count },
-      });
-      // Expanded turns carry their rows inline.
-      if (children !== null && children.length > 0) out.push(...toTimelineRows(children));
-    }
-  });
-  return out;
-}
-
-export function olderCursorOf(timeline: unknown): OlderCursor | null {
-  if (!isObject(timeline) || !isObject(timeline.timelinePage)) return null;
-  const cursor = timeline.timelinePage.olderCursor;
-  if (!isObject(cursor)) return null;
-  const anchorSeq = num(cursor.anchorSeq);
-  const anchorId = str(cursor.anchorId);
-  return anchorSeq === null || anchorId === null ? null : { anchorSeq, anchorId };
-}
-
-function subjectSummary(subject: Json): { title: string; detail: string } {
-  switch (str(subject.kind)) {
-    case "command":
-      return {
-        title: "Run a command",
-        detail: [jsonText(subject.command), str(subject.cwd) === null ? "" : `in ${str(subject.cwd)}`]
-          .filter((part) => part !== "")
-          .join("\n"),
-      };
-    case "file_change":
-      return { title: "Change files", detail: jsonText(subject.writeScope) };
-    case "permission_grant":
-      return {
-        title: `Grant permissions to ${str(subject.toolName) ?? "a tool"}`,
-        detail: jsonText(subject.permissions),
-      };
-    case "plan":
-      return { title: "Approve the plan", detail: jsonText(subject.plan) };
-    case "tool_use":
-      return {
-        title: `Use ${str(subject.tool) ?? "a tool"}`,
-        detail: jsonText(isObject(subject.presentation) ? (subject.presentation.input ?? subject.presentation) : subject.presentation),
-      };
-    default:
-      return { title: "Approve a request", detail: jsonText(subject) };
-  }
-}
-
-export function toInteractions(list: unknown): Interaction[] {
-  const out: Interaction[] = [];
-  for (const item of asArray(list, "interactions")) {
-    if (str(item.status) !== "pending") continue;
-    const id = str(item.id);
-    const payload = isObject(item.payload) ? item.payload : null;
-    if (id === null || payload === null) continue;
-    const kind = str(payload.kind);
-    if (kind === "approval") {
-      const subject = isObject(payload.subject) ? payload.subject : {};
-      const { title, detail } = subjectSummary(subject);
-      const decisions = (Array.isArray(payload.availableDecisions) ? payload.availableDecisions : []).filter(
-        (decision): decision is "allow_once" | "allow_for_session" | "deny" =>
-          decision === "allow_once" || decision === "allow_for_session" || decision === "deny",
-      );
-      out.push({
-        id,
-        kind: "approval",
-        title,
-        detail: clip(detail, 8000),
-        reason: str(payload.reason),
-        decisions: decisions.length > 0 ? decisions : ["allow_once", "deny"],
-        questions: [],
-        grantedPermissions: str(subject.kind) === "permission_grant" ? (subject.permissions ?? null) : null,
-      });
-    } else if (kind === "user_question") {
-      out.push({
-        id,
-        kind: "user_question",
-        title: "Question",
-        detail: "",
-        reason: null,
-        decisions: [],
-        questions: asArray(payload.questions).map((question, index) => ({
-          id: str(question.id) ?? `q${index}`,
-          prompt: str(question.prompt) ?? "",
-          multiSelect: question.multiSelect === true,
-          allowFreeText: question.allowFreeText === true,
-          required: question.required !== false,
-          options: asArray(question.options).map((option) => ({
-            value: str(option.value) ?? str(option.label) ?? "",
-            label: str(option.label) ?? str(option.value) ?? "",
-            description: str(option.description),
-          })),
-        })),
-        grantedPermissions: null,
-      });
-    } else {
-      out.push({
-        id,
-        kind: "other",
-        title: str(payload.title) ?? kind ?? "Request",
-        detail: "",
-        reason: null,
-        decisions: [],
-        questions: [],
-        grantedPermissions: null,
-      });
-    }
-  }
-  return out;
-}
-
 export function toExecutionOptions(body: unknown): ExecutionOptions {
   const value = isObject(body) ? body : {};
   const loadError = isObject(value.modelLoadError) ? value.modelLoadError : null;
@@ -644,8 +367,4 @@ export async function uploadAttachment(
     if (body[key] !== undefined && body[key] !== null) item[key] = body[key];
   }
   return item;
-}
-
-export function textInput(text: string): Json[] {
-  return text.trim() === "" ? [] : [{ type: "text", text, mentions: [] }];
 }
