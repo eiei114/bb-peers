@@ -297,10 +297,21 @@ export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
     }
   }
 
+  /** Remove a machine an invite created and nobody used. */
+  async function removeHost(hostId: string): Promise<boolean> {
+    try {
+      await bb.sdk.hosts.delete({ hostId });
+      return true;
+    } catch (cause) {
+      bb.log.warn(`Peers could not remove the unused invite machine ${hostId}: ${errorText(cause)}`);
+      return false;
+    }
+  }
+
   async function createInvite(connectBack: boolean): Promise<Invite> {
     const host = await bb.sdk.hosts.experimental_create({ machineProviderId: "manual", inputs: null, wait: false });
     const hostId = host.id;
-    const drop = () => bb.sdk.hosts.delete({ hostId, force: true }).catch(() => undefined);
+    const drop = () => removeHost(hostId);
     try {
       let command: Awaited<ReturnType<typeof bb.sdk.hosts.experimental_getEnrollmentCommand>> = null;
       const deadline = Date.now() + COMMAND_WAIT_MS;
@@ -342,7 +353,7 @@ export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
     if (record === undefined) return false;
     const state = await hostJoined(hostId);
     if (state?.joined === true) return false;
-    await bb.sdk.hosts.delete({ hostId, force: true }).catch(() => undefined);
+    if (!(await removeHost(hostId))) return false;
     await forgetInvite(record);
     return true;
   }
@@ -387,8 +398,7 @@ export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
       if (state === null) {
         await forgetInvite(record);
       } else if (!state.joined && Date.now() > record.expiresAt + 60_000) {
-        await bb.sdk.hosts.delete({ hostId: record.hostId, force: true }).catch(() => undefined);
-        await forgetInvite(record);
+        if (await removeHost(record.hostId)) await forgetInvite(record);
       } else if (state.joined && Date.now() > record.expiresAt + BACK_GRACE_MS + BACK_TIMEOUT_MS) {
         await forgetInvite(record);
       }
