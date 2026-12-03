@@ -1,8 +1,8 @@
 // The list's text in the language from Settings → Plugins → Peers Line →
 // Language, or the system's (English when it is not one we have).
 import { useSettings } from "@get-bb/plugin-sdk/app";
-import { createLanguageState, fill, relativeIn as relativeInLanguage } from "../../../shared/i18n";
-import type { Language } from "../../../shared/language";
+import { createLanguageState, fill, relativeIn as relativeInLanguage } from "./shared/i18n";
+import type { Language } from "./shared/language";
 import { de } from "./messages/de";
 import { en, type Messages } from "./messages/en";
 import { es } from "./messages/es";

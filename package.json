@@ -5,7 +5,8 @@
   "license": "MIT",
   "scripts": {
     "setup": "npm --prefix plugins/peers ci && npm --prefix plugins/peers-line ci",
-    "typecheck": "npm --prefix plugins/peers run typecheck && npm --prefix plugins/peers-line run typecheck",
-    "build": "npm --prefix plugins/peers run build && npm --prefix plugins/peers-line run build"
+    "sync-shared": "node scripts/sync-shared.mjs",
+    "typecheck": "node scripts/sync-shared.mjs --check && npm --prefix plugins/peers run typecheck && npm --prefix plugins/peers-line run typecheck",
+    "build": "node scripts/sync-shared.mjs --check && npm --prefix plugins/peers run build && npm --prefix plugins/peers-line run build"
   }
 }

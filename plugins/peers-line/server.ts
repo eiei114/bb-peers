@@ -5,7 +5,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { SNOOZES_CHANGED, rpcContract, type Snooze } from "./contract";
-import { languageSetting } from "../../shared/language";
+import { languageSetting } from "./lib/shared/language";
 import type { PeersInput } from "./lib/peers";
 
 const PREFIX = "snooze:";

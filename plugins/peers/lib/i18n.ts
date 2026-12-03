@@ -1,8 +1,8 @@
 // Peers' text in the language from Settings → Plugins → Peers → Language, or
 // the system's (English when it is not one we have).
 import { useSettings } from "@get-bb/plugin-sdk/app";
-import { createLanguageState, fill } from "../../../shared/i18n";
-import type { Language } from "../../../shared/language";
+import { createLanguageState, fill } from "./shared/i18n";
+import type { Language } from "./shared/language";
 import { de } from "./messages/de";
 import { es } from "./messages/es";
 import { fr } from "./messages/fr";

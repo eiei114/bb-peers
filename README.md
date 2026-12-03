@@ -30,24 +30,27 @@ bb plugin install ./plugins/peers-line      # from a checkout
 .bb/plugins.json     the plugins bb finds here
 plugins/peers/       Peers
 plugins/peers-line/  Peers Line
-shared/              code both plugins bundle (language detection, i18n)
+shared/              code both plugins use (language detection, i18n)
+scripts/             sync-shared.mjs
 ```
 
 Each plugin directory is a complete plugin with its own `package.json`,
-lockfile and `node_modules`. When bb installs one from Git it checks out the
-whole repository, installs that plugin's dependencies in its directory, and
-builds it there. So:
+lockfile and `node_modules`, and bb refuses a plugin whose code imports from
+outside its directory. So:
 
-- `shared/` imports no packages, only other files in `shared/`. A package
-  import from there would not resolve when bb builds a plugin from Git.
-- Peers Line uses Peers' types (`import type` from `../peers/...`) so that a
-  change to Peers' RPC breaks Peers Line's type check, but never its code: the
-  two can be installed at different versions.
+- `shared/` is copied into each plugin's `lib/shared/` by
+  `npm run sync-shared`, and the copies are committed. Edit `shared/`, never a
+  copy; `npm run typecheck` fails while a copy is out of date. Files in
+  `shared/` import no packages.
+- Peers Line uses Peers' types (`import type` from `../peers/...`), which
+  leave no import behind, so a change to Peers' RPC breaks Peers Line's type
+  check but never its code: the two can be installed at different versions.
 
 ## Development
 
 ```sh
 npm run setup       # npm ci in each plugin
+npm run sync-shared # after editing shared/
 npm run typecheck
 npm run build       # bb plugin build in each plugin
 ```
