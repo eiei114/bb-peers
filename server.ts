@@ -1,8 +1,10 @@
 // Peers — see and drive the threads of other bb servers this machine is
 // enrolled in, from this bb's UI and CLI.
-import { readFile, stat } from "node:fs/promises";
-import { basename, extname } from "node:path";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, extname, join } from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { extractVideoFrames, isVideo } from "./lib/video-frames";
 import { PEERS_CHANGED, rpcContract } from "./contract";
 import type {
   AttachmentUpload,
@@ -329,6 +331,22 @@ export default async function plugin(bb: BbPluginApi) {
     return projectId;
   }
 
+  /** Still frames of a video, uploaded beside it, and a line saying what they are. */
+  async function videoStills(peer: PeerCredential, projectId: string, file: AttachmentUpload) {
+    const dir = await mkdtemp(join(tmpdir(), "peers-video-"));
+    try {
+      const path = join(dir, basename(file.name) || "video");
+      await writeFile(path, Buffer.from(file.dataBase64, "base64"));
+      const stills = await extractVideoFrames(path, file.name, dir);
+      if (stills === null) return [];
+      const items = [];
+      for (const frame of stills.frames) items.push(await uploadAttachment(peer, projectId, frame));
+      return [...items, ...textInput(stills.note)];
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
   async function buildInput(
     peer: PeerCredential,
     projectId: string | (() => Promise<string>),
@@ -338,7 +356,10 @@ export default async function plugin(bb: BbPluginApi) {
     const input = textInput(text);
     if (attachments !== undefined && attachments.length > 0) {
       const project = typeof projectId === "string" ? projectId : await projectId();
-      for (const file of attachments) input.push(await uploadAttachment(peer, project, file));
+      for (const file of attachments) {
+        input.push(await uploadAttachment(peer, project, file));
+        if (isVideo(file.name, file.mimeType)) input.push(...(await videoStills(peer, project, file)));
+      }
     }
     if (input.length === 0) throw new Error("Nothing to send");
     return input;

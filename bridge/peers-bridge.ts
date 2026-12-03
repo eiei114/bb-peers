@@ -28,9 +28,11 @@ import {
   type PromptInput,
   type ThreadDelta,
 } from "@get-bb/plugin-sdk/provider-bridge";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
+import { displayName, extractVideoFrames, isVideo } from "../lib/video-frames";
 import {
   asArray,
   discoverPeers,
@@ -68,8 +70,26 @@ type JsonRpcId = string | number;
 
 const io = createBridgeIo<Json>();
 
+const LOG_MAX_BYTES = 512 * 1024;
+
+/** To stderr, and to bridge.log in the bridge's data folder, which bb does not otherwise keep. */
 function log(message: string): void {
-  process.stderr.write(`[peers] ${message}\n`);
+  const line = `[peers] ${message}\n`;
+  process.stderr.write(line);
+  if (dataDir === null) return;
+  try {
+    const file = join(dataDir, "bridge.log");
+    let size = 0;
+    try {
+      size = statSync(file).size;
+    } catch {
+      // not there yet
+    }
+    if (size > LOG_MAX_BYTES) writeFileSync(file, "");
+    appendFileSync(file, `${new Date().toISOString()} ${line}`);
+  } catch {
+    // logging must never break the bridge
+  }
 }
 
 function errorText(cause: unknown): string {
@@ -149,6 +169,7 @@ interface SavedSession {
 }
 
 let dataDir: string | null = null;
+let tempDir: string | null = null;
 let saved: Record<string, SavedSession> = {};
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -240,6 +261,8 @@ interface Session {
   interactions: Map<string, string>;
   /** Peer interactions bb refused to show; the Peers page still can. */
   refused: Set<string>;
+  /** The user's shell environment as bb resolved it, for tools this bridge runs. */
+  envVars: Record<string, string> | null;
 }
 
 const sessions = new Map<string, Session>();
@@ -266,6 +289,7 @@ function newSession(args: {
     catchUp: false,
     interactions: new Map(),
     refused: new Set(),
+    envVars: null,
   };
 }
 
@@ -475,15 +499,24 @@ interface CommandOptions {
   model?: string;
   reasoningLevel?: string;
   permissionMode?: string;
+  envVars?: Record<string, string>;
 }
 
 function commandOptions(options: unknown): CommandOptions {
   const value = isObject(options) ? options : {};
+  const envVars = isObject(value.envVars)
+    ? Object.fromEntries(Object.entries(value.envVars).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+    : undefined;
   return {
     model: str(value.model),
     reasoningLevel: str(value.reasoningLevel),
     permissionMode: str(value.permissionMode),
+    ...(envVars === undefined ? {} : { envVars }),
   };
+}
+
+function shellEnv(session: Session): NodeJS.ProcessEnv {
+  return session.envVars === null ? process.env : { ...process.env, ...session.envVars };
 }
 
 /** The execution fields a peer request takes for this local command. */
@@ -528,13 +561,24 @@ async function remoteInputFor(
     } else if (item.type === "localImage" || item.type === "localFile") {
       const path = isAbsolute(item.path) ? item.path : resolve(session.cwd, item.path);
       const record = item as unknown as Json;
-      const name = str(record.name) ?? basename(path);
+      const name = displayName(str(record.name) ?? basename(path));
       const mimeType =
         str(record.mimeType) ??
         mimeTypeFromExtension(path) ??
         (item.type === "localImage" ? "image/png" : "application/octet-stream");
       const bytes = await readFile(path);
       out.push(await uploadAttachment(peer, await projectId(), { name, mimeType, dataBase64: bytes.toString("base64") }));
+      if (item.type === "localFile" && isVideo(name, mimeType)) {
+        // Send stills too, so the peer's agent can see the video without
+        // playing it.
+        const stills = await extractVideoFrames(path, name, tempDir ?? tmpdir(), shellEnv(session));
+        if (stills !== null) {
+          for (const frame of stills.frames) out.push(await uploadAttachment(peer, await projectId(), frame));
+          out.push({ type: "text", text: stills.note, mentions: [] });
+        } else {
+          log(`no still frames from ${name}: ffmpeg is missing or could not read it`);
+        }
+      }
     }
   }
   if (out.length === 0) throw new BridgeFailure("Nothing to send", BRIDGE_JSON_RPC_ERRORS.INVALID_PARAMS);
@@ -788,6 +832,7 @@ const handlers: Record<string, Handler> = {
     const attach = parseAttachMessage(promptText(input));
     if (attach !== null) {
       const session = newSession({ threadId: params.threadId, serverId: attach.serverId, remoteThreadId: null, cwd: params.cwd, project });
+      session.envVars = options.envVars ?? null;
       await attachRemote(session, attach, null);
       openSession(session);
       io.sendResult(id, { providerThreadId: providerThreadIdOf(session), sessionRestorable: true });
@@ -797,6 +842,7 @@ const handlers: Record<string, Handler> = {
     const target = decodeTarget(options.model);
     const serverId = target?.serverId ?? (await defaultPeer()).id;
     const session = newSession({ threadId: params.threadId, serverId, remoteThreadId: null, cwd: params.cwd, project });
+    session.envVars = options.envVars ?? null;
     if (input.length > 0) await createRemoteThread(session, input, options, null);
     openSession(session);
     io.sendResult(id, { providerThreadId: providerThreadIdOf(session), sessionRestorable: true });
@@ -818,6 +864,7 @@ const handlers: Record<string, Handler> = {
       cwd: params.cwd,
       project: projectOf(params.cwd, params.options.providerOptions),
     });
+    session.envVars = commandOptions(params.options).envVars ?? null;
     // Continue from where this side last followed, so peer activity while
     // no session was bound is replayed; without a record, start at the end.
     session.lastSeq = (saved[providerThreadIdOf(session)] ?? saved[params.providerThreadId])?.lastSeq ?? null;
@@ -836,6 +883,7 @@ const handlers: Record<string, Handler> = {
       );
     }
     const options = commandOptions(params.options);
+    if (options.envVars !== undefined) session.envVars = options.envVars;
     if (session.remoteThreadId === null) {
       // bb starts a thread without input and sends the first message as a
       // turn, so this is where a mirror's attach message arrives.
@@ -869,7 +917,9 @@ const handlers: Record<string, Handler> = {
     if (session === undefined || session.remoteThreadId === null || session.tr.openTurn === null) {
       throw new BridgeFailure("No active turn to steer", BRIDGE_JSON_RPC_ERRORS.NO_ACTIVE_TURN);
     }
-    await sendRemote(session, params.input, commandOptions(params.options), params.clientRequestId, "steer-if-active");
+    const options = commandOptions(params.options);
+    if (options.envVars !== undefined) session.envVars = options.envVars;
+    await sendRemote(session, params.input, options, params.clientRequestId, "steer-if-active");
     io.sendResult(id, {});
   },
 
@@ -954,6 +1004,7 @@ export const experimental_providerBridge = experimental_defineProviderBridge({
   handleLine,
   start(context) {
     dataDir = context.dataDir;
+    tempDir = context.tempDir;
     loadSaved();
   },
   onClose() {
