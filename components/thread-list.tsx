@@ -4,11 +4,10 @@
 // want you at the top, newest first; the ones working below; then the ones
 // snoozed and settled (archived), folded. A peer thread opens as an ordinary
 // thread here.
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   experimental_ProviderIcon as ProviderIcon,
   experimental_ThreadActionsContextMenu as ThreadActionsContextMenu,
-  experimental_ThreadStatusGlyph as ThreadStatusGlyph,
   experimental_useProviders as useProviders,
   experimental_useSidebarThreads as useSidebarThreads,
   experimental_showErrorToast as showErrorToast,
@@ -21,6 +20,7 @@ import {
   type PluginThreadListProps,
 } from "@get-bb/plugin-sdk/app";
 import type { Snooze, rpcContract } from "@/contract";
+import { Glyph, type GlyphName } from "@/components/ui/glyphs";
 import { Icon } from "@/components/ui/icon";
 import {
   PEERS_PROVIDER_ID,
@@ -35,13 +35,15 @@ import { SNOOZES_CHANGED } from "@/lib/signal";
 import { cn } from "@/lib/utils";
 
 const ROW_HEIGHT = 70;
-const HEADER_HEIGHT = 30;
+const HEADER_HEIGHT = 32;
 const MORE_HEIGHT = 32;
 const OVERSCAN_PX = 600;
 /** How long a settle or snooze shows before bb's data confirms it. */
 const PENDING_MS = 15_000;
 const LIFECYCLES = ["active", "archived"] as const;
 const COLLAPSED_KEY = "peers-line:collapsed";
+/** A snooze with no wake time: the latest time a Date can hold. */
+const INDEFINITE = 8_640_000_000_000_000;
 
 type Section = "main" | "work" | "snoozed" | "settled";
 type FoldSection = Exclude<Section, "main">;
@@ -100,7 +102,11 @@ const LABELS = japanese
   ? {
       input: "入力待ち",
       working: "作業中",
-      error: "エラー",
+      waiting: "待機中",
+      failed: "失敗",
+      done: "完了",
+      woke: "スヌーズ明け",
+      dismissWoke: "スヌーズ明けの表示を消す",
       now: "今",
       empty: "スレッドはありません",
       opening: "開いています…",
@@ -110,21 +116,33 @@ const LABELS = japanese
       snoozed: "スヌーズ中",
       settled: "対応済み",
       settle: "対応済みにする",
-      unsettle: "戻す",
+      settleThread: "スレッドを対応済みにする",
+      unsettle: "未対応に戻す",
+      unsettleThread: "スレッドを未対応に戻す",
+      wake: "起こす",
+      wakeThread: "スレッドを今すぐ起こす",
       snooze: "スヌーズ",
-      unsnooze: "スヌーズを解除",
-      inHour: "1時間後",
-      tomorrow: "明日 9:00",
-      nextWeek: "来週月曜 9:00",
-      tomorrowAt: "明日",
-      woke: "スヌーズ明け",
+      snoozeThread: "スレッドをスヌーズ",
+      thisMorning: "今日の午前",
+      thisAfternoon: "今日の午後",
+      thisEvening: "今日の夕方",
+      tomorrow: "明日",
+      nextWeek: "来週",
+      indefinitely: "無期限",
+      custom: "カスタム…",
+      wakesAt: "起きる時刻",
+      noWake: "手動で起こすまで",
       more: "さらに表示",
       actionFailed: "スレッドを更新できませんでした",
     }
   : {
-      input: "Needs input",
+      input: "Input",
       working: "Working",
-      error: "Error",
+      waiting: "Waiting",
+      failed: "Failed",
+      done: "Done",
+      woke: "Woke",
+      dismissWoke: "Dismiss Woke notification",
       now: "now",
       empty: "No threads",
       opening: "Opening…",
@@ -134,14 +152,22 @@ const LABELS = japanese
       snoozed: "Snoozed",
       settled: "Settled",
       settle: "Settle",
-      unsettle: "Unsettle",
+      settleThread: "Settle thread",
+      unsettle: "Un-settle",
+      unsettleThread: "Un-settle thread",
+      wake: "Wake",
+      wakeThread: "Wake thread now",
       snooze: "Snooze",
-      unsnooze: "Unsnooze",
-      inHour: "In 1 hour",
-      tomorrow: "Tomorrow 9:00",
-      nextWeek: "Next Monday 9:00",
-      tomorrowAt: "Tomorrow",
-      woke: "Woke",
+      snoozeThread: "Snooze thread",
+      thisMorning: "This morning",
+      thisAfternoon: "This afternoon",
+      thisEvening: "This evening",
+      tomorrow: "Tomorrow",
+      nextWeek: "Next week",
+      indefinitely: "Indefinitely",
+      custom: "Custom…",
+      wakesAt: "Wakes",
+      noWake: "Until woken by hand",
       more: "Show more",
       actionFailed: "Could not update this thread",
     };
@@ -163,34 +189,169 @@ function shortTime(epochMs: number): string {
   return japanese ? `${days}日` : `${days}d`;
 }
 
+function clockText(date: Date): string {
+  return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+function weekdayText(date: Date): string {
+  return date.toLocaleDateString(undefined, { weekday: "short" });
+}
+
 /** When a snoozed thread comes back: "14:30", "Tomorrow 9:00", "Mon 9:00", "12/8 9:00". */
 function wakeText(until: number): string {
+  if (until >= INDEFINITE) return LABELS.noWake;
   const date = new Date(until);
   const now = new Date();
-  const time = date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const time = clockText(date);
   if (date.toDateString() === now.toDateString()) return time;
   const tomorrow = new Date(now);
   tomorrow.setDate(now.getDate() + 1);
-  if (date.toDateString() === tomorrow.toDateString()) return `${LABELS.tomorrowAt} ${time}`;
-  if (until - now.getTime() < 6 * 24 * 60 * 60_000) {
-    return `${date.toLocaleDateString(undefined, { weekday: "short" })} ${time}`;
-  }
+  if (date.toDateString() === tomorrow.toDateString()) return `${LABELS.tomorrow} ${time}`;
+  if (until - now.getTime() < 6 * 24 * 60 * 60_000) return `${weekdayText(date)} ${time}`;
   return `${date.toLocaleDateString(undefined, { month: "numeric", day: "numeric" })} ${time}`;
 }
 
-function snoozeTimes(): { label: string; until: number }[] {
+/** How long until a snoozed thread wakes: "45m", "3h", "2d", or "∞". */
+function wakeIn(until: number): string {
+  if (until >= INDEFINITE) return "∞";
+  if (until <= Date.now()) return LABELS.now;
+  const minutes = Math.max(1, Math.floor(until / 60_000) - Math.floor(Date.now() / 60_000));
+  if (minutes < 60) return japanese ? `${minutes}分` : `${minutes}m`;
+  if (minutes < 24 * 60) {
+    const hours = Math.ceil(minutes / 60);
+    return japanese ? `${hours}時間` : `${hours}h`;
+  }
+  const days = Math.ceil(minutes / (24 * 60));
+  return japanese ? `${days}日` : `${days}d`;
+}
+
+/** "In 1 hour", "In 90 minutes", "In 2 days": the largest unit that divides evenly. */
+function durationText(minutes: number): string {
+  if (minutes % (24 * 60) === 0) {
+    const days = minutes / (24 * 60);
+    return japanese ? `${days}日後` : days === 1 ? "In 1 day" : `In ${days} days`;
+  }
+  if (minutes % 60 === 0) {
+    const hours = minutes / 60;
+    return japanese ? `${hours}時間後` : hours === 1 ? "In 1 hour" : `In ${hours} hours`;
+  }
+  return japanese ? `${minutes}分後` : `In ${minutes} minutes`;
+}
+
+type SnoozeChoice =
+  | { kind: "after"; minutes: number }
+  | { kind: "at"; day: "today" | "tomorrow" | "monday"; hour: number; minute: number };
+
+const SNOOZE_CHOICES: readonly SnoozeChoice[] = [
+  { kind: "after", minutes: 60 },
+  { kind: "after", minutes: 180 },
+  { kind: "at", day: "today", hour: 18, minute: 0 },
+  { kind: "at", day: "tomorrow", hour: 9, minute: 0 },
+  { kind: "at", day: "monday", hour: 9, minute: 0 },
+];
+
+interface SnoozePreset {
+  key: string;
+  label: string;
+  /** The wake time, shown on the right. */
+  detail: string;
+  /** For a duration, counted from the click; otherwise the wake time. */
+  wake: () => number;
+}
+
+/** The snooze menu: soonest first, one row per wake minute, then "Indefinitely". */
+function snoozePresets(): SnoozePreset[] {
   const now = new Date();
-  const tomorrow = new Date(now);
-  tomorrow.setDate(now.getDate() + 1);
-  tomorrow.setHours(9, 0, 0, 0);
-  const monday = new Date(now);
-  monday.setDate(now.getDate() + (((1 - now.getDay() + 7) % 7) || 7));
-  monday.setHours(9, 0, 0, 0);
+  const out: (SnoozePreset & { at: number })[] = [];
+  for (const choice of SNOOZE_CHOICES) {
+    if (choice.kind === "after") {
+      const at = now.getTime() + choice.minutes * 60_000;
+      const date = new Date(at);
+      out.push({
+        key: `after:${choice.minutes}`,
+        label: durationText(choice.minutes),
+        detail: date.toDateString() === now.toDateString() ? clockText(date) : `${weekdayText(date)} ${clockText(date)}`,
+        wake: () => Date.now() + choice.minutes * 60_000,
+        at,
+      });
+      continue;
+    }
+    const days =
+      choice.day === "today" ? 0 : choice.day === "tomorrow" ? 1 : (1 - now.getDay() + 7) % 7 || 7;
+    const date = new Date(now);
+    date.setDate(now.getDate() + days);
+    date.setHours(choice.hour, choice.minute, 0, 0);
+    const at = date.getTime();
+    // A time today that has passed is left out until tomorrow.
+    if (at <= now.getTime()) continue;
+    const label =
+      days === 0
+        ? choice.hour < 12
+          ? LABELS.thisMorning
+          : choice.hour < 17
+            ? LABELS.thisAfternoon
+            : LABELS.thisEvening
+        : days === 1
+          ? LABELS.tomorrow
+          : LABELS.nextWeek;
+    // "Next week" does not name the day, so its time does.
+    const namesDay = !(days > 1 && choice.day === "monday");
+    out.push({
+      key: `at:${choice.day}`,
+      label,
+      detail: namesDay ? clockText(date) : `${weekdayText(date)} ${clockText(date)}`,
+      wake: () => at,
+      at,
+    });
+  }
+  const seen = new Set<number>();
   return [
-    { label: LABELS.inHour, until: now.getTime() + 60 * 60_000 },
-    { label: LABELS.tomorrow, until: tomorrow.getTime() },
-    { label: LABELS.nextWeek, until: monday.getTime() },
+    ...out
+      .sort((a, b) => a.at - b.at)
+      .filter((preset) => {
+        const minute = Math.floor(preset.at / 60_000);
+        if (seen.has(minute)) return false;
+        seen.add(minute);
+        return true;
+      }),
+    { key: "indefinite", label: LABELS.indefinitely, detail: "", wake: () => INDEFINITE },
   ];
+}
+
+/** "YYYY-MM-DDTHH:mm" in local time, for a datetime-local input. */
+function localInputValue(epochMs: number): string {
+  const date = new Date(epochMs);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+type StatusKind = "input" | "working" | "waiting" | "failed" | "woke" | "done";
+
+const STATUS: Record<StatusKind, { label: string; glyph: GlyphName; className: string }> = {
+  input: { label: LABELS.input, glyph: "message-circle-question", className: "text-indigo-500" },
+  working: { label: LABELS.working, glyph: "circle-dashed", className: "text-sky-500" },
+  waiting: { label: LABELS.waiting, glyph: "circle-dot-dashed", className: "text-muted-foreground" },
+  failed: { label: LABELS.failed, glyph: "circle-alert", className: "text-red-500" },
+  woke: { label: LABELS.woke, glyph: "alarm-clock", className: "text-amber-500" },
+  done: { label: LABELS.done, glyph: "circle-check", className: "text-emerald-500" },
+};
+
+/** The status that takes the time's place, most urgent first. */
+function statusOf(row: Row): StatusKind | null {
+  if (row.indicator === "waiting-for-input") return "input";
+  if (row.working || WORKING.has(row.indicator)) return "working";
+  if (row.indicator === "queued-waiting") return "waiting";
+  if (row.indicator === "unread-error" || row.indicator === "queued-failed") return "failed";
+  if (row.section === "main" && row.wokeAt !== null && row.at <= row.wokeAt) return "woke";
+  if (row.indicator === "unread-success") return "done";
+  return null;
+}
+
+/** Quiet rows (read, or only working) step back so the ones that want you stand out. */
+function recedes(row: Row, status: StatusKind | null, active: boolean): boolean {
+  if (active) return false;
+  if (status === "input" || status === "failed" || status === "woke" || status === "done") return false;
+  return status === "working" || status === "waiting" || !row.unread;
 }
 
 const BADGE_COLORS = [
@@ -246,91 +407,145 @@ function writeCollapsed(value: Record<FoldSection, boolean>): void {
   }
 }
 
-function Status({ row, opening }: { row: Row; opening: boolean }) {
+/** The status, or the time, at the end of the first line. */
+function StatusSlot({
+  row,
+  status,
+  opening,
+  onDismissWoke,
+}: {
+  row: Row;
+  status: StatusKind | null;
+  opening: boolean;
+  onDismissWoke: () => void;
+}) {
   if (opening) return <span className="text-xs text-muted-foreground">{LABELS.opening}</span>;
   if (row.section === "snoozed" && row.snoozeUntil !== null) {
+    // The clock tells a wake time from an age at a glance.
     return (
-      <span className="flex shrink-0 items-center gap-1 text-xs tabular-nums text-muted-foreground">
-        <Icon name="AlarmClock" className="size-3" />
-        {wakeText(row.snoozeUntil)}
+      <span className="inline-flex items-center gap-1 text-xs tabular-nums text-sky-500">
+        <Glyph name="alarm-clock" className="size-3" />
+        {wakeIn(row.snoozeUntil)}
       </span>
     );
   }
-  const woke = row.section === "main" && row.wokeAt !== null && row.at <= row.wokeAt;
-  const label =
-    row.indicator === "waiting-for-input"
-      ? LABELS.input
-      : row.indicator === "unread-error"
-        ? LABELS.error
-        : row.working || WORKING.has(row.indicator)
-          ? LABELS.working
-          : woke
-            ? LABELS.woke
-            : null;
+  if (status === "woke") {
+    return (
+      <button
+        type="button"
+        title={LABELS.dismissWoke}
+        aria-label={LABELS.dismissWoke}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          onDismissWoke();
+        }}
+        className="pointer-events-auto inline-flex items-center gap-1 rounded-sm text-xs font-medium text-amber-500 hover:underline"
+      >
+        <Glyph name="alarm-clock" className="size-3" />
+        <span role="status">{LABELS.woke}</span>
+      </button>
+    );
+  }
+  if (status !== null) {
+    const { label, glyph, className } = STATUS[status];
+    return (
+      <span className={cn("inline-flex items-center gap-1 text-xs font-medium", className)}>
+        <Glyph name={glyph} className={cn("size-3", status === "working" && "animate-pulse")} />
+        {label}
+      </span>
+    );
+  }
   return (
-    <span
-      className={cn(
-        "flex shrink-0 items-center gap-1 text-xs tabular-nums",
-        row.indicator === "waiting-for-input"
-          ? "text-sky-500"
-          : row.indicator === "unread-error"
-            ? "text-destructive"
-            : woke
-              ? "text-amber-500"
-              : "text-muted-foreground",
-      )}
-    >
-      {row.indicator === "none" ? null : <ThreadStatusGlyph indicator={row.indicator} size="compact" />}
-      {label ?? shortTime(row.at)}
+    <span className="text-xs tabular-nums text-muted-foreground">
+      {shortTime(row.section === "settled" ? row.settledAt : row.at)}
     </span>
   );
 }
 
-const ThreadRowView = memo(function ThreadRowView({
+function ThreadRowView({
   row,
   active,
   opening,
   providerName,
   provider,
+  actions,
+  menuOpen,
+  onDismissWoke,
 }: {
   row: Row;
   active: boolean;
   opening: boolean;
   providerName: string | null;
   provider: { id: string } | null;
+  /** Settle / snooze, shown in the status's place on hover. */
+  actions: ReactNode;
+  menuOpen: boolean;
+  onDismissWoke: () => void;
 }) {
   const badge = badgeOf(row.projectName);
-  const folded = row.section === "settled" || row.section === "snoozed";
+  const status = statusOf(row);
+  const quiet = recedes(row, status, active);
+  // Woke stays in view next to the buttons; anything else gives them its place.
+  const yields = actions !== null && status !== "woke";
   return (
     <div
       className={cn(
-        "flex h-full flex-col justify-center gap-0.5 rounded-md px-2 py-1.5",
+        // The row's link lies underneath; only the buttons here take clicks.
+        "pointer-events-none relative flex h-full flex-col justify-center gap-0.5 rounded-md px-2 py-1.5",
         active ? "bg-accent text-accent-foreground" : "group-hover:bg-accent/60",
         opening && "opacity-60",
-        folded && !active && "opacity-70 group-hover:opacity-100",
+        quiet && status === "working" && "opacity-70 transition-opacity group-hover:opacity-100",
       )}
     >
-      <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+      <div className="flex h-5 min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
         <span
           className={cn(
-            "flex h-4 min-w-5 shrink-0 items-center justify-center rounded px-0.5 text-[9px] font-semibold leading-none",
+            "flex h-4 min-w-5 shrink-0 items-center justify-center rounded px-0.5 text-[9px] font-semibold leading-none transition",
             badge.color,
+            (!active || row.section === "settled") &&
+              "opacity-40 grayscale group-hover:opacity-100 group-hover:grayscale-0",
           )}
           aria-hidden
         >
           {badge.letters}
         </span>
         <span className="min-w-0 flex-1 truncate">{row.projectName}</span>
-        <Status row={row} opening={opening} />
+        <span
+          className={cn(
+            "flex shrink-0 items-center",
+            yields && (menuOpen ? "hidden" : "group-hover:hidden"),
+          )}
+        >
+          <StatusSlot row={row} status={status} opening={opening} onDismissWoke={onDismissWoke} />
+        </span>
+        {actions === null ? null : (
+          <span
+            data-row-actions
+            className={cn(
+              "pointer-events-auto relative -mr-1 flex h-5 shrink-0 items-stretch",
+              menuOpen
+                ? "opacity-100"
+                : "w-0 overflow-hidden opacity-0 focus-within:w-auto focus-within:overflow-visible focus-within:opacity-100 group-hover:w-auto group-hover:overflow-visible group-hover:opacity-100",
+            )}
+          >
+            {actions}
+          </span>
+        )}
       </div>
-      <div className={cn("truncate text-sm", row.unread ? "font-semibold text-foreground" : "font-medium")}>
+      <div
+        className={cn(
+          "truncate text-sm",
+          quiet ? "font-normal text-foreground/75 group-hover:text-foreground" : "font-medium text-foreground",
+        )}
+      >
         {row.title}
       </div>
       <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
         <Icon name={machineIcon(row.machineName)} className="size-3 shrink-0" />
         <span className="min-w-0 flex-1 truncate">{row.machineName}</span>
         {provider === null ? null : (
-          <span className="flex shrink-0 items-center" title={providerName ?? provider.id}>
+          <span className="flex shrink-0 items-center">
             <ProviderIcon
               providerKind="agent"
               provider={provider}
@@ -342,42 +557,114 @@ const ThreadRowView = memo(function ThreadRowView({
       </div>
     </div>
   );
-});
+}
 
 function ActionButton({
-  icon,
+  glyph,
   label,
-  showLabel = false,
+  title,
   onClick,
 }: {
-  icon: string;
-  label: string;
-  /** Show the label next to the icon, not only as a tooltip. */
-  showLabel?: boolean;
+  glyph: GlyphName;
+  /** Shown next to the icon; without it the button is the icon alone. */
+  label: string | null;
+  title: string;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
-      title={label}
-      aria-label={label}
+      title={title}
+      aria-label={title}
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
         onClick();
       }}
-      className={cn(
-        "flex h-6 items-center justify-center gap-1 rounded text-muted-foreground hover:bg-accent hover:text-foreground",
-        showLabel ? "px-1.5 text-xs" : "w-6",
-      )}
+      className="inline-flex h-full items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
     >
-      <Icon name={icon} className="size-3.5 shrink-0" />
-      {showLabel ? <span className="whitespace-nowrap">{label}</span> : null}
+      <Glyph name={glyph} className="size-3" />
+      {label === null ? null : <span className="whitespace-nowrap">{label}</span>}
     </button>
   );
 }
 
-/** Settle / snooze on hover, over the row's time. */
+function SnoozeMenu({ onPick }: { onPick: (until: number) => void }) {
+  const presets = useMemo(snoozePresets, []);
+  const [custom, setCustom] = useState<string | null>(null);
+  const customAt = custom === null || custom === "" ? Number.NaN : new Date(custom).getTime();
+  const customOk = Number.isFinite(customAt) && customAt > Date.now();
+  const stop = (event: { preventDefault(): void; stopPropagation(): void }) => {
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  const itemClass =
+    "flex w-full items-center justify-between gap-4 rounded px-2 py-1 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none";
+  return (
+    <div
+      role="menu"
+      className="absolute right-0 top-6 z-30 w-52 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md"
+    >
+      {presets.map((preset) => (
+        <button
+          key={preset.key}
+          type="button"
+          role="menuitem"
+          onClick={(event) => {
+            stop(event);
+            onPick(preset.wake());
+          }}
+          className={itemClass}
+        >
+          <span className="truncate">{preset.label}</span>
+          {preset.detail === "" ? null : (
+            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{preset.detail}</span>
+          )}
+        </button>
+      ))}
+      <div className="-mx-1 my-1 h-px bg-border" />
+      {custom === null ? (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={(event) => {
+            stop(event);
+            setCustom(localInputValue(Date.now() + 60 * 60_000));
+          }}
+          className={itemClass}
+        >
+          {LABELS.custom}
+        </button>
+      ) : (
+        <div className="flex items-center gap-1 px-1 py-1" onClick={(event) => event.stopPropagation()}>
+          <input
+            type="datetime-local"
+            value={custom}
+            autoFocus
+            onChange={(event) => setCustom(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && customOk) onPick(customAt);
+            }}
+            className="min-w-0 flex-1 rounded border border-input bg-background px-1.5 py-0.5 text-xs"
+          />
+          <button
+            type="button"
+            disabled={!customOk}
+            onClick={(event) => {
+              stop(event);
+              if (customOk) onPick(customAt);
+            }}
+            className="shrink-0 rounded bg-primary px-2 py-0.5 text-xs text-primary-foreground disabled:opacity-50"
+          >
+            {LABELS.snooze}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Settle / snooze, in the status's place on hover. */
 function RowActions({
   row,
   menuOpen,
@@ -391,49 +678,29 @@ function RowActions({
   onSettle: (settled: boolean) => void;
   onSnooze: (until: number | null) => void;
 }) {
-  // Threads that need you or are working cannot be put away.
-  if (row.section === "work" || row.indicator === "waiting-for-input") return null;
+  if (row.section === "snoozed") {
+    return <ActionButton glyph="alarm-clock-off" label={LABELS.wake} title={LABELS.wakeThread} onClick={() => onSnooze(null)} />;
+  }
+  if (row.section === "settled") {
+    return <ActionButton glyph="undo-2" label={LABELS.unsettle} title={LABELS.unsettleThread} onClick={() => onSettle(false)} />;
+  }
   return (
-    <div
-      data-row-actions
-      className={cn(
-        "absolute right-1.5 top-1 z-10 flex items-center gap-0.5 rounded-md border border-border bg-popover px-0.5 shadow-sm transition-opacity",
-        menuOpen ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
-      )}
-    >
-      {row.section === "main" ? (
-        <>
-          <ActionButton icon="Check" label={LABELS.settle} showLabel onClick={() => onSettle(true)} />
-          <ActionButton icon="AlarmClock" label={LABELS.snooze} onClick={() => onMenu(!menuOpen)} />
-        </>
-      ) : row.section === "snoozed" ? (
-        <ActionButton icon="AlarmClockOff" label={LABELS.unsnooze} showLabel onClick={() => onSnooze(null)} />
-      ) : (
-        <ActionButton icon="Undo2" label={LABELS.unsettle} showLabel onClick={() => onSettle(false)} />
-      )}
+    <>
+      <ActionButton glyph="clock" label={null} title={LABELS.snoozeThread} onClick={() => onMenu(!menuOpen)} />
+      <ActionButton glyph="check" label={LABELS.settle} title={LABELS.settleThread} onClick={() => onSettle(true)} />
       {menuOpen ? (
-        <div className="absolute right-0 top-7 z-20 w-40 rounded-md border border-border bg-popover p-1 text-sm shadow-md">
-          {snoozeTimes().map((choice) => (
-            <button
-              key={choice.label}
-              type="button"
-              onClick={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                onMenu(false);
-                onSnooze(choice.until);
-              }}
-              className="block w-full rounded px-2 py-1 text-left hover:bg-accent"
-            >
-              {choice.label}
-            </button>
-          ))}
-        </div>
+        <SnoozeMenu
+          onPick={(until) => {
+            onMenu(false);
+            onSnooze(until);
+          }}
+        />
       ) : null}
-    </div>
+    </>
   );
 }
 
+/** A fold header: label, its count, and a chevron at the end. */
 function SectionHeader({
   section,
   count,
@@ -452,14 +719,15 @@ function SectionHeader({
       type="button"
       onClick={onToggle}
       aria-expanded={!collapsed}
-      className="flex h-full w-full items-center gap-1 px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+      className="flex h-full w-full items-center gap-2 rounded-md px-2 text-left text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
     >
-      <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} className="size-3.5" />
-      <span>{SECTION_LABELS[section]}</span>
-      <span className="tabular-nums">
+      <span className="min-w-0 truncate">{SECTION_LABELS[section]}</span>
+      <span aria-hidden className="h-px min-w-2 flex-1" />
+      <span className="font-normal tabular-nums">
         {count}
         {more ? "+" : ""}
       </span>
+      <Glyph name="chevron-down" className={cn("size-3 transition-transform", collapsed && "-rotate-90")} />
     </button>
   );
 }
@@ -762,6 +1030,20 @@ export function PeersLineThreadList({ activeThreadId, onNavigate, experimental_s
     }
   };
 
+  /** Clear a woken thread's Woke mark: its snooze record is no longer needed. */
+  const dismissWoke = (key: string) => {
+    rpc.call("snooze_clear", { key }).then(reloadSnoozes, () => undefined);
+  };
+
+  // Opening a woken thread counts as seeing it, as clicking Woke does.
+  const activeWoke = rows.find(
+    (row) => row.local !== null && row.local.id === activeThreadId && statusOf(row) === "woke",
+  )?.key;
+  useEffect(() => {
+    if (activeWoke !== undefined) dismissWoke(activeWoke);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per woken thread opened
+  }, [activeWoke]);
+
   const openPeer = async (row: Row) => {
     if (row.peer === null || opening !== null) return;
     const { serverId, serverLabel, thread } = row.peer;
@@ -821,28 +1103,27 @@ export function PeersLineThreadList({ activeThreadId, onNavigate, experimental_s
           }
           const { row } = item;
           const provider = row.providerId === null ? null : (providerById.get(row.providerId) ?? { id: row.providerId });
-          const view = (
-            <ThreadRowView
-              row={row}
-              active={row.local !== null && row.local.id === activeThreadId}
-              opening={opening === row.key}
-              provider={provider as { id: string } | null}
-              providerName={row.providerId === null ? null : (providerById.get(row.providerId)?.displayName ?? null)}
-            />
-          );
+          const active = row.local !== null && row.local.id === activeThreadId;
+          const menuOpen = menuFor === row.key;
+          // Threads that need you or are working cannot be put away.
+          const canAct = row.section !== "work" && row.indicator !== "waiting-for-input";
+          const linkClass =
+            "absolute inset-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
           return (
-            <div key={row.key} className="group absolute inset-x-0" style={{ top, height: height - 2 }}>
+            <div
+              key={row.key}
+              className="group absolute inset-x-0"
+              style={{ top, height: height - 2, zIndex: menuOpen ? 30 : undefined }}
+            >
               {row.local !== null ? (
                 <ThreadActionsContextMenu thread={row.local}>
                   <a
                     href={row.local.href}
                     onClick={() => onNavigate()}
-                    aria-current={row.local.id === activeThreadId ? "page" : undefined}
+                    aria-current={active ? "page" : undefined}
                     aria-label={row.title}
-                    className="block h-full text-inherit no-underline"
-                  >
-                    {view}
-                  </a>
+                    className={linkClass}
+                  />
                 </ThreadActionsContextMenu>
               ) : (
                 <button
@@ -850,17 +1131,28 @@ export function PeersLineThreadList({ activeThreadId, onNavigate, experimental_s
                   onClick={() => void openPeer(row)}
                   disabled={opening !== null}
                   aria-label={row.title}
-                  className="block h-full w-full text-left"
-                >
-                  {view}
-                </button>
+                  className={linkClass}
+                />
               )}
-              <RowActions
+              <ThreadRowView
                 row={row}
-                menuOpen={menuFor === row.key}
-                onMenu={(open) => setMenuFor(open ? row.key : null)}
-                onSettle={(settled) => void setArchived(row, settled, undefined)}
-                onSnooze={(until) => void setArchived(row, until !== null, until)}
+                active={active}
+                opening={opening === row.key}
+                provider={provider as { id: string } | null}
+                providerName={row.providerId === null ? null : (providerById.get(row.providerId)?.displayName ?? null)}
+                menuOpen={menuOpen}
+                onDismissWoke={() => dismissWoke(row.key)}
+                actions={
+                  canAct ? (
+                    <RowActions
+                      row={row}
+                      menuOpen={menuOpen}
+                      onMenu={(open) => setMenuFor(open ? row.key : null)}
+                      onSettle={(settled) => void setArchived(row, settled, undefined)}
+                      onSnooze={(until) => void setArchived(row, until !== null, until)}
+                    />
+                  ) : null
+                }
               />
             </div>
           );

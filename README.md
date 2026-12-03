@@ -18,11 +18,17 @@ The list has four parts, top to bottom:
   by when they last answered or needed you (reading one does not move it).
 - **Working**: threads whose agent is running. When the run ends the thread
   goes back to the top.
-- **Snoozed** (folded): hover a row → the clock → 1 hour, tomorrow 9:00 or
-  next Monday 9:00. The thread comes back to the top at that time.
-- **Settled** (folded): hover a row → the check mark. Settling is bb's
-  archive, done on the computer the thread lives on, so every computer sees
-  it settled. Hover a settled row → the arrow to bring it back.
+- **Snoozed** (folded): hover a row → the clock → in 1 hour, in 3 hours,
+  this evening, tomorrow, next week, indefinitely, or a time of your own
+  (Custom…). The thread comes back to the top at that time, marked **Woke**
+  until you open it or click the mark. **Wake** brings it back now.
+- **Settled** (folded): hover a row → **Settle**. Settling is bb's archive,
+  done on the computer the thread lives on, so every computer sees it
+  settled. Hover a settled row → **Un-settle** to bring it back.
+
+In place of the time, a row shows what its thread is doing: **Input**,
+**Working**, **Waiting**, **Failed**, **Done** (finished and not yet read) or
+**Woke**.
 
 Threads that need input or are working cannot be settled or snoozed.
 
