@@ -18,6 +18,8 @@ export const peerServerSchema = z.object({
   error: z.string().nullable(),
   /** "live" while a change stream is open, "polling" otherwise. */
   updates: z.enum(["live", "polling"]),
+  /** The way it is reached now ("bb connect", "Tailscale"), when known. */
+  route: z.string().nullable(),
 });
 export type PeerServer = z.infer<typeof peerServerSchema>;
 
@@ -114,6 +116,16 @@ export const joinJobSchema = z.object({
   install: z.enum(["running", "done", "skipped", "failed"]),
   /** The other server joining this one, when the invite asked for it. */
   back: z.enum(["off", "waiting", "running", "done", "already", "failed"]),
+  /** Connecting to the other server's other computers too, when the invite asked for it. */
+  mesh: z.enum(["off", "waiting", "running", "done", "failed"]),
+  /** Each of those computers, both ways. */
+  others: z.array(
+    z.object({
+      label: z.string(),
+      state: z.enum(["waiting", "running", "done", "failed"]),
+      error: z.string().nullable(),
+    }),
+  ),
   error: z.string().nullable(),
   /** The installer's last lines, for when something goes wrong. */
   log: z.array(z.string()),
@@ -134,6 +146,8 @@ export const joinCheckSchema = z.object({
   serverUrl: z.string(),
   expiresAt: z.number(),
   connectBack: z.boolean(),
+  /** Joining also connects this computer to the inviting computer's other computers. */
+  mesh: z.boolean(),
   /** Why joining cannot go ahead, or "joined" when only the way back is left. */
   problem: z.enum(["expired", "self", "joined"]).nullable(),
 });
@@ -143,7 +157,8 @@ const codeInput = z.object({ code: z.string().min(1).max(8_000) });
 
 export const rpcContract = defineRpcContract({
   invite_create: {
-    input: z.object({ connectBack: z.boolean() }),
+    /** mesh: the computer that joins also connects to this computer's other computers (needs connectBack). */
+    input: z.object({ connectBack: z.boolean(), mesh: z.boolean().optional() }),
     output: inviteSchema,
   },
   invite_status: {
@@ -164,6 +179,17 @@ export const rpcContract = defineRpcContract({
   peer_join: {
     input: codeInput.extend({ token: z.string().min(1).max(200) }),
     output: z.object({ jobId: z.string().nullable(), already: z.boolean() }),
+  },
+  /**
+   * Called by a computer that just joined this server with an invite that
+   * asked for it: an invite code from each of this server's other peers, so
+   * it can join them too.
+   */
+  peer_introduce: {
+    input: z.object({ token: z.string().min(1).max(200), serverId: z.string().max(200).nullable() }),
+    output: z.object({
+      invites: z.array(z.object({ label: z.string(), code: z.string().nullable(), error: z.string().nullable() })),
+    }),
   },
 
   thread_mirror: {

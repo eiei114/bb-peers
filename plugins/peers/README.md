@@ -11,6 +11,13 @@ computer it belongs to.
   **Create invite code** → Copy. On the other, Peers → **Join with a code**,
   paste, **Connect**. With **Connect both ways** on (the default), each
   computer then sees the other's threads.
+- **Three or more computers in one go**: when the inviting computer is
+  already connected to others, **Also connect it to this computer's other
+  computers** (on by default) connects the new one with each of them too,
+  both ways.
+- **bb connect and Tailscale**: a computer reachable both ways is reached by
+  whichever answers, Tailscale first, and Peers moves to the other when one
+  stops answering.
 - **Peers agent**: pick **Peers** as the agent in the normal new-thread
   composer and a model such as *MacBook Pro · Claude Code · Sonnet*. The
   thread is an ordinary thread here — sidebar, timeline, approvals, questions,
@@ -32,8 +39,43 @@ For one sidebar list with every computer's threads, newest first, add
 Install the plugin on both computers: `bb plugin install peers@bb-community`
 (or from a checkout of bb-peers: `bb plugin install ./plugins/peers`). Then connect them from the Peers
 page as above. Each bb needs an address the other can reach: bb connect (both
-signed in to the same getbb.app account) is the easiest; a Tailscale route
-works too (Settings → Machines).
+signed in to the same getbb.app account), Tailscale, or both.
+
+### Tailscale
+
+For a route over your tailnet, set up bb's Tailscale plugin on each computer:
+
+```sh
+bb plugin install tailscale
+bb tailscale setup     # bb tailscale status says what is missing
+```
+
+It publishes bb with Tailscale Serve at `https://<machine>.<tailnet>.ts.net`
+(on bb's own port, such as `:38886`, when something else has 443). Tailscale
+needs MagicDNS and HTTPS certificates on in the tailnet. The tailnet's access
+rules are the boundary for this route, so keep it to your own devices.
+
+Peers learns each connected computer's routes from that computer's bb (Settings
+→ Machines → How devices reach this server) a few minutes apart, and uses
+the best one that answers: Tailscale, then bb connect, then a domain of its
+own. Over Tailscale a thread list also updates live; over
+bb connect it is checked every few seconds instead. `bb peers servers` and the
+Peers page say which way each computer is reached now.
+
+Peers sends this computer's machine key only over HTTPS. A computer that joined
+through bb connect can use that computer's Tailscale address as well; one that
+joined through Tailscale uses Tailscale only, since bb connect needs a pass bb
+gives when joining through it. Keep bb connect first in Settings → Machines →
+How devices reach this server so invites join through it and get both.
+
+On a Mac with the Tailscale app from the App Store or tailscale.com, bb's
+Tailscale plugin can fail with "Couldn't read Tailscale status: Unexpected
+token 'T'": the app answers as a command-line tool only in a terminal. Tell it
+to in bb's environment, then run the setup again:
+
+```sh
+npx bb-app env set TAILSCALE_BE_CLI 1
+```
 
 Joining runs bb's own machine installer for the other server, the same one
 Settings → Machines → **Add a machine** prints a command for. It takes a
@@ -44,7 +86,8 @@ by hand still works: on the other bb run
 The invite code holds a one-time enrollment secret and expires after 15
 minutes. With **Connect both ways**, whoever uses it also has your computer
 join theirs, which lets them run agents on it, so use a code only on your own
-computers. An invite nobody used is removed when it expires.
+computers. With **Also connect it to this computer's other computers**, the
+same goes for each of those. An invite nobody used is removed when it expires.
 
 ## Language
 
@@ -70,7 +113,10 @@ teaches agents this.
 
 bb's machine installer stores the joined server's address and this machine's
 credential in `~/.bb-machines/<server-host>/` (`config.json`, `auth.json`).
-The plugin reads them there and calls the other server's HTTP API.
+The plugin reads them there and calls the other server's HTTP API. The other
+routes it learns from that server (`/api/v1/system/config`) go in
+`peers-routes.json` beside them, with the server's id, which each route must
+answer with before it is used.
 Credentials stay in this machine's bb processes; RPC results and thread data
 never include them. The `Joined servers folder` setting (or `BB_PEERS_DIR`)
 points at a different folder.
@@ -79,6 +125,9 @@ An invite is a pending manual machine on the inviting bb. Joining fetches
 that bb's installer with the code's secret and runs it here. For the way
 back, this computer makes its own invite and hands it, with a one-time token
 from the code, to the Peers plugin on the other bb, which joins the same way.
+To connect with the inviting computer's other computers too, this computer
+then asks it, with the same token, for an invite from each of them (it
+asks each one for a both-ways invite), and joins them one at a time.
 
 The Peers agent is a bb provider whose bridge runs in this machine's host
 daemon. Starting a Peers thread starts one on the peer, in the project with

@@ -5,7 +5,7 @@ on your computers together.
 
 | Plugin | What it does |
 | --- | --- |
-| [Peers](plugins/peers) | Connects the bb on your computers with an invite code. Their threads open here as ordinary threads and keep running on their own computer; the Peers agent starts new ones there. |
+| [Peers](plugins/peers) | Connects the bb on your computers with an invite code, two or more at a time, over bb connect, Tailscale or both. Their threads open here as ordinary threads and keep running on their own computer; the Peers agent starts new ones there. |
 | [Peers Line](plugins/peers-line) | A sidebar thread list with every computer's threads in one list, with sections for working, snoozed and settled threads. Works without Peers, for this computer's threads. |
 
 Each is a separate plugin with its own version; install the ones you want.

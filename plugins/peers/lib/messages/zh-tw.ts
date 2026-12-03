@@ -65,4 +65,11 @@ export const zhTw: Catalog = {
   "{n}m": "{n}分鐘",
   "{n}h": "{n}小時",
   "{n}d": "{n}天",
+  "via {route}": "經由 {route}",
+  "{name} is not connected to any other computer": "{name} 沒有連線其他電腦",
+  "Connecting to the other computers {name} is connected to": "正在連線 {name} 已連線的其他電腦",
+  "Connecting to {name} too, both ways": "同時與 {name} 雙向連線",
+  "Also connect it to this computer's other computers": "同時連線這台電腦已連線的其他電腦",
+  "It connects with {names} too, both ways, so every computer sees every other's threads.": "它也會與 {names} 雙向連線，每台電腦都能看到其他所有電腦的對話。",
+  "Then this computer connects with the other computers {name} is connected to, both ways.": "接著這台電腦會與 {name} 已連線的其他電腦雙向連線。",
 };

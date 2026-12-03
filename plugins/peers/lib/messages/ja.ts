@@ -65,4 +65,11 @@ export const ja: Catalog = {
   "{n}m": "{n}分",
   "{n}h": "{n}時間",
   "{n}d": "{n}日",
+  "via {route}": "{route} 経由",
+  "{name} is not connected to any other computer": "{name} は他の PC に接続していません",
+  "Connecting to the other computers {name} is connected to": "{name} が接続している他の PC に接続しています",
+  "Connecting to {name} too, both ways": "{name} とも双方向に接続",
+  "Also connect it to this computer's other computers": "この PC が接続している他の PC ともつなぐ",
+  "It connects with {names} too, both ways, so every computer sees every other's threads.": "{names} とも双方向に接続し、どの PC からも他のすべての PC のスレッドが見えるようになります。",
+  "Then this computer connects with the other computers {name} is connected to, both ways.": "さらに、{name} が接続している他の PC とも双方向に接続します。",
 };

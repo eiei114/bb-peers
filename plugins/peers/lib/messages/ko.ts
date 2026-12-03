@@ -65,4 +65,11 @@ export const ko: Catalog = {
   "{n}m": "{n}분",
   "{n}h": "{n}시간",
   "{n}d": "{n}일",
+  "via {route}": "{route} 경유",
+  "{name} is not connected to any other computer": "{name}에 연결된 다른 컴퓨터가 없습니다",
+  "Connecting to the other computers {name} is connected to": "{name}에 연결된 다른 컴퓨터에 연결하는 중",
+  "Connecting to {name} too, both ways": "{name}에도 양방향으로 연결",
+  "Also connect it to this computer's other computers": "이 컴퓨터에 연결된 다른 컴퓨터와도 연결",
+  "It connects with {names} too, both ways, so every computer sees every other's threads.": "{names}에도 양방향으로 연결되어, 모든 컴퓨터가 서로의 스레드를 볼 수 있습니다.",
+  "Then this computer connects with the other computers {name} is connected to, both ways.": "그런 다음 이 컴퓨터는 {name}에 연결된 다른 컴퓨터와도 양방향으로 연결합니다.",
 };

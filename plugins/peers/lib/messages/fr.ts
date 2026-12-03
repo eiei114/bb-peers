@@ -65,4 +65,11 @@ export const fr: Catalog = {
   "{n}m": "{n} min",
   "{n}h": "{n} h",
   "{n}d": "{n} j",
+  "via {route}": "via {route}",
+  "{name} is not connected to any other computer": "{name} n’est connecté à aucun autre ordinateur",
+  "Connecting to the other computers {name} is connected to": "Connexion aux autres ordinateurs connectés à {name}",
+  "Connecting to {name} too, both ways": "Connexion à {name} aussi, dans les deux sens",
+  "Also connect it to this computer's other computers": "Le connecter aussi aux autres ordinateurs de celui-ci",
+  "It connects with {names} too, both ways, so every computer sees every other's threads.": "Il se connecte aussi à {names} dans les deux sens : chaque ordinateur voit les fils de tous les autres.",
+  "Then this computer connects with the other computers {name} is connected to, both ways.": "Ensuite, cet ordinateur se connecte dans les deux sens aux autres ordinateurs connectés à {name}.",
 };

@@ -79,6 +79,11 @@ function backStep(job: JoinJob): StepState {
   return job.back;
 }
 
+function meshStep(job: JoinJob): StepState {
+  if (job.mesh === "waiting" || job.mesh === "off") return "pending";
+  return job.mesh;
+}
+
 /** What a join is doing, step by step. */
 function JoinSteps({ job, name }: { job: JoinJob; name: string }) {
   const [showLog, setShowLog] = useState(false);
@@ -96,6 +101,22 @@ function JoinSteps({ job, name }: { job: JoinJob; name: string }) {
               ? t("{name} was already connected to this computer", { name })
               : t("{name} connects to this computer", { name })}
           </Step>
+        )}
+        {job.mesh === "off" ? null : job.others.length === 0 ? (
+          <Step state={meshStep(job)}>
+            {job.mesh === "done"
+              ? t("{name} is not connected to any other computer", { name })
+              : t("Connecting to the other computers {name} is connected to", { name })}
+          </Step>
+        ) : (
+          job.others.map((other, index) => (
+            // The list only grows, in order.
+            // biome-ignore lint/suspicious/noArrayIndexKey: see above
+            <Step key={index} state={other.state === "waiting" ? "pending" : other.state}>
+              {t("Connecting to {name} too, both ways", { name: other.label })}
+              {other.error === null ? null : <span className="block text-xs text-destructive">{other.error}</span>}
+            </Step>
+          ))
         )}
       </ol>
       {job.error === null ? null : <Notice tone="error">{job.error}</Notice>}
@@ -124,6 +145,9 @@ function JoinSteps({ job, name }: { job: JoinJob; name: string }) {
 function InviteFlow({ onClose }: { onClose: () => void }) {
   const rpc = useRpc<typeof rpcContract>();
   const [both, setBoth] = useState(true);
+  const [mesh, setMesh] = useState(true);
+  /** The computers this one is connected to, which the new one can connect to as well. */
+  const [others, setOthers] = useState<string[]>([]);
   const [invite, setInvite] = useState<Invite | null>(null);
   const [status, setStatus] = useState<InviteStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -135,7 +159,7 @@ function InviteFlow({ onClose }: { onClose: () => void }) {
     setBusy(true);
     setError(null);
     try {
-      setInvite(await rpc.call("invite_create", { connectBack: both }));
+      setInvite(await rpc.call("invite_create", { connectBack: both, mesh: both && mesh && others.length > 0 }));
       setStatus(null);
     } catch (cause) {
       setError(errorText(cause));
@@ -150,6 +174,19 @@ function InviteFlow({ onClose }: { onClose: () => void }) {
     }
     onClose();
   };
+
+  useEffect(() => {
+    let live = true;
+    rpc.call("servers_list", null).then(
+      ({ servers }) => {
+        if (live) setOthers(servers.map((server) => server.label));
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [rpc]);
 
   const backRunning = status?.back?.state === "running";
   const waiting = invite !== null && (status === null || status.state === "waiting" || backRunning);
@@ -175,6 +212,19 @@ function InviteFlow({ onClose }: { onClose: () => void }) {
             </span>
           </span>
         </label>
+        {both && others.length > 0 ? (
+          <label className="flex items-start gap-2">
+            <Checkbox checked={mesh} onCheckedChange={(value) => setMesh(value === true)} className="mt-0.5" />
+            <span>
+              {t("Also connect it to this computer's other computers")}
+              <span className="block text-xs text-muted-foreground">
+                {t("It connects with {names} too, both ways, so every computer sees every other's threads.", {
+                  names: others.join(", "),
+                })}
+              </span>
+            </span>
+          </label>
+        ) : null}
         {error === null ? null : <Notice tone="error">{error}</Notice>}
         <div className="flex gap-2">
           <Button onClick={() => void create()} disabled={busy}>
@@ -387,6 +437,9 @@ function JoinFlow({ onClose }: { onClose: () => void }) {
             {t("This installs bb's machine service here, the same as Settings → Machines → Add a machine on {name}.", { name: check.serverLabel })}
             {check.connectBack
               ? ` ${t("Then {name} connects to this computer the same way.", { name: check.serverLabel })}`
+              : ""}
+            {check.mesh
+              ? ` ${t("Then this computer connects with the other computers {name} is connected to, both ways.", { name: check.serverLabel })}`
               : ""}
           </p>
         )}

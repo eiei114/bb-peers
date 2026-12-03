@@ -3,7 +3,9 @@
 // server (the one `bb machine create --provider manual` prints a command
 // for), which leaves this computer the credentials Peers reads. When the
 // invite asks for it, the joined server is then asked to join this one the
-// same way, so each sees the other's threads.
+// same way, so each sees the other's threads. And when it asks for that too,
+// the joined server introduces this computer to the other computers it is
+// connected to, so three or more computers connect to each other in one go.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -13,6 +15,7 @@ import { basename, delimiter, dirname, join } from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { Invite, InviteStatus, JoinCheck, JoinJob } from "./contract";
 import { asArray, hostOf, remoteRequest, type PeerCredential } from "./remote";
+import { normalizeUrl } from "./routes";
 import { findTool } from "./lib/find-tool";
 
 const CODE_PREFIX = "bbpeers1.";
@@ -41,6 +44,10 @@ interface InvitePayload {
   s: string | null;
   /** One-time token for asking the inviting server to join back, when wanted. */
   t: string | null;
+  /** The inviting server's bb server id, to spot a server joined at another address. */
+  i: string | null;
+  /** After joining both ways, ask the inviting server for invites to its other peers. */
+  m: boolean;
 }
 
 interface InviteRecord {
@@ -56,6 +63,12 @@ interface BackRecord {
   jobId: string | null;
   /** The computer that asked to be joined back. */
   peerName: string | null;
+  /** Where that computer is, so introducing it to the other peers leaves it out. */
+  peerUrl?: string | null;
+  peerServerId?: string | null;
+  /** The invite asked for the joined computer to be introduced to this server's other peers. */
+  mesh?: boolean;
+  introduced?: boolean;
 }
 
 function errorText(cause: unknown): string {
@@ -64,15 +77,6 @@ function errorText(cause: unknown): string {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function normalizeUrl(url: string): string {
-  try {
-    const parsed = new URL(url);
-    return `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/+$/u, "")}`.toLowerCase();
-  } catch {
-    return url.replace(/\/+$/u, "").toLowerCase();
-  }
 }
 
 function isLoopback(url: string): boolean {
@@ -115,6 +119,8 @@ export function decodeInvite(code: string): InvitePayload {
     n: value.n,
     s: typeof value.s === "string" ? value.s : null,
     t: typeof value.t === "string" ? value.t : null,
+    i: typeof value.i === "string" ? value.i : null,
+    m: value.m === true || value.m === 1,
   };
 }
 
@@ -263,6 +269,8 @@ export interface ConnectDeps {
   dir: string;
   /** Tell open pages the list of servers changed. */
   changed: (serverId: string) => void;
+  /** A joined server's machine name, for messages. */
+  label: (peer: PeerCredential) => Promise<string>;
 }
 
 export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
@@ -281,9 +289,31 @@ export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
     }
   }
 
-  async function joinedPeer(url: string): Promise<PeerCredential | undefined> {
+  let ownServerId: string | null = null;
+  /** This bb server's id (what its /health says). */
+  async function serverId(): Promise<string | null> {
+    if (ownServerId !== null) return ownServerId;
+    try {
+      const response = await fetch(`${bb.server.loopbackBaseUrl}/health`, { signal: AbortSignal.timeout(5_000) });
+      const body = (await response.json()) as { serverId?: unknown };
+      if (typeof body.serverId === "string" && body.serverId !== "") ownServerId = body.serverId;
+    } catch {
+      // the invite just leaves it out
+    }
+    return ownServerId;
+  }
+
+  /** Whether a joined server is the one at this address, or with this server id. */
+  function isPeer(peer: PeerCredential, url: string | null, id: string | null): boolean {
+    if (id !== null && peer.serverId === id) return true;
+    if (url === null) return false;
     const wanted = normalizeUrl(url);
-    return (await deps.peers()).find((peer) => normalizeUrl(peer.url) === wanted);
+    return peer.routes.some((route) => normalizeUrl(route.url) === wanted);
+  }
+
+  /** The joined server at this address (any of its routes) or with this server id. */
+  async function joinedPeer(url: string, id: string | null = null): Promise<PeerCredential | undefined> {
+    return (await deps.peers()).find((peer) => isPeer(peer, url, id));
   }
 
   /** Whether the machine an invite created has connected (it keeps its record when it later goes offline). */
@@ -308,7 +338,7 @@ export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
     }
   }
 
-  async function createInvite(connectBack: boolean): Promise<Invite> {
+  async function createInvite(connectBack: boolean, mesh = false): Promise<Invite> {
     const host = await bb.sdk.hosts.experimental_create({ machineProviderId: "manual", inputs: null, wait: false });
     const hostId = host.id;
     const drop = () => removeHost(hostId);
@@ -327,14 +357,32 @@ export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
         );
       }
       const token = connectBack ? randomBytes(24).toString("base64url") : null;
+      const introduce = connectBack && mesh;
       const record: InviteRecord = { hostId, expiresAt: command.expiresAt, token };
       await bb.storage.kv.set(`invite:${hostId}`, record);
       if (token !== null) {
-        const back: BackRecord = { hostId, expiresAt: command.expiresAt, used: false, jobId: null, peerName: null };
+        const back: BackRecord = {
+          hostId,
+          expiresAt: command.expiresAt,
+          used: false,
+          jobId: null,
+          peerName: null,
+          mesh: introduce,
+          introduced: false,
+        };
         await bb.storage.kv.set(`back:${token}`, back);
       }
       const me = await self();
-      const code = encodeInvite({ u: serverUrl, c: credential, x: command.expiresAt, n: me.name, s: me.hostId, t: token });
+      const code = encodeInvite({
+        u: serverUrl,
+        c: credential,
+        x: command.expiresAt,
+        n: me.name,
+        s: me.hostId,
+        t: token,
+        i: await serverId(),
+        m: introduce,
+      });
       return { code, hostId, expiresAt: command.expiresAt, serverUrl };
     } catch (cause) {
       await drop();
@@ -377,6 +425,8 @@ export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
           state: "done",
           install: "skipped",
           back: "off",
+          mesh: "off",
+          others: [],
           error: null,
           log: [],
         };
@@ -409,10 +459,18 @@ export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
     const invite = decodeInvite(code);
     const me = await self();
     let problem: JoinCheck["problem"] = null;
-    if (invite.s !== null && invite.s === me.hostId) problem = "self";
-    else if (Date.now() > invite.x) problem = "expired";
-    else if ((await joinedPeer(invite.u)) !== undefined) problem = "joined";
-    return { serverLabel: invite.n, serverUrl: invite.u, expiresAt: invite.x, connectBack: invite.t !== null, problem };
+    if ((invite.s !== null && invite.s === me.hostId) || (invite.i !== null && invite.i === (await serverId()))) {
+      problem = "self";
+    } else if (Date.now() > invite.x) problem = "expired";
+    else if ((await joinedPeer(invite.u, invite.i)) !== undefined) problem = "joined";
+    return {
+      serverLabel: invite.n,
+      serverUrl: invite.u,
+      expiresAt: invite.x,
+      connectBack: invite.t !== null,
+      mesh: invite.t !== null && invite.m,
+      problem,
+    };
   }
 
   function log(job: JoinJob, line: string): void {
@@ -439,7 +497,7 @@ export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
   /** Have the server this computer just joined join this one too. */
   async function joinBack(job: JoinJob, peer: PeerCredential, token: string): Promise<void> {
     job.back = "running";
-    const mine = await createInvite(false);
+    const mine = await createInvite(false, false);
     let answer: { jobId: string | null; already: boolean };
     try {
       answer = await callPeer(peer, "peer_join", { code: mine.code, token });
@@ -486,7 +544,7 @@ export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
 
   async function runJoin(job: JoinJob, invite: InvitePayload): Promise<void> {
     try {
-      let peer = await joinedPeer(invite.u);
+      let peer = await joinedPeer(invite.u, invite.i);
       if (peer !== undefined) {
         job.install = "skipped";
       } else {
@@ -510,6 +568,10 @@ export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
           job.back = "failed";
           job.error = errorText(cause);
         }
+        if (job.mesh === "waiting") {
+          if (job.back === "done" || job.back === "already") await joinOthers(job, peer, invite.t);
+          else job.mesh = "off";
+        }
       }
       job.state = "done";
     } catch (cause) {
@@ -519,11 +581,47 @@ export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
     }
   }
 
-  function startJoin(invite: InvitePayload): JoinJob {
-    const running = [...jobs.values()].find(
-      (job) => job.state === "running" && normalizeUrl(job.serverUrl) === normalizeUrl(invite.u),
-    );
-    if (running !== undefined) return running;
+  /**
+   * After joining a server both ways, join the other computers it is
+   * connected to, both ways, one at a time (each runs bb's installer).
+   */
+  async function joinOthers(job: JoinJob, peer: PeerCredential, token: string): Promise<void> {
+    job.mesh = "running";
+    let invites: Array<{ label: string; code: string | null; error: string | null }>;
+    try {
+      invites = (
+        await callPeer<{ invites: typeof invites }>(peer, "peer_introduce", { token, serverId: await serverId() })
+      ).invites;
+    } catch (cause) {
+      job.mesh = "failed";
+      job.error = `${job.serverLabel} could not introduce its other computers: ${errorText(cause)}`;
+      return;
+    }
+    job.others = invites.map((invite) => ({
+      label: invite.label,
+      state: invite.code === null ? "failed" : "waiting",
+      error: invite.error,
+    }));
+    for (const [index, invite] of invites.entries()) {
+      const other = job.others[index];
+      if (other === undefined || invite.code === null) continue;
+      other.state = "running";
+      try {
+        const decoded = decodeInvite(invite.code);
+        const sub = newJob({ ...decoded, m: false });
+        await runJoin(sub, { ...decoded, m: false });
+        const failed = sub.state === "failed" || sub.back === "failed";
+        other.state = failed ? "failed" : "done";
+        other.error = failed ? (sub.error ?? "Could not connect") : null;
+      } catch (cause) {
+        other.state = "failed";
+        other.error = errorText(cause);
+      }
+    }
+    job.mesh = "done";
+  }
+
+  function newJob(invite: InvitePayload): JoinJob {
     const job: JoinJob = {
       id: `join_${randomBytes(8).toString("hex")}`,
       serverLabel: invite.n,
@@ -531,10 +629,21 @@ export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
       state: "running",
       install: "running",
       back: invite.t === null ? "off" : "waiting",
+      mesh: invite.t !== null && invite.m ? "waiting" : "off",
+      others: [],
       error: null,
       log: [],
     };
     jobs.set(job.id, job);
+    return job;
+  }
+
+  function startJoin(invite: InvitePayload): JoinJob {
+    const running = [...jobs.values()].find(
+      (job) => job.state === "running" && normalizeUrl(job.serverUrl) === normalizeUrl(invite.u),
+    );
+    if (running !== undefined) return running;
+    const job = newJob(invite);
     void runJoin(job, invite);
     return job;
   }
@@ -557,25 +666,65 @@ export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
     if (record === undefined || record.used) throw new Error("This request to connect back is not valid");
     if (Date.now() > record.expiresAt + BACK_GRACE_MS) throw new Error("This request to connect back has expired");
     const invite = decodeInvite(code);
-    const used: BackRecord = { ...record, used: true, peerName: invite.n };
-    if ((await joinedPeer(invite.u)) !== undefined) {
+    const used: BackRecord = { ...record, used: true, peerName: invite.n, peerUrl: invite.u, peerServerId: invite.i };
+    if ((await joinedPeer(invite.u, invite.i)) !== undefined) {
       await bb.storage.kv.set(`back:${token}`, used);
       return { jobId: null, already: true };
     }
-    const job = startJoin({ ...invite, t: null });
+    const job = startJoin({ ...invite, t: null, m: false });
     await bb.storage.kv.set(`back:${token}`, { ...used, jobId: job.id } satisfies BackRecord);
     return { jobId: job.id, already: false };
   }
 
+  /**
+   * The computer this one invited (with "connect to my other computers" on),
+   * now joined both ways, asks to be introduced: each other peer of this
+   * server makes it an invite, both ways. Once per invite.
+   */
+  async function introduce(
+    token: string,
+    callerServerId: string | null,
+  ): Promise<{ invites: Array<{ label: string; code: string | null; error: string | null }> }> {
+    const record = await bb.storage.kv.get<BackRecord>(`back:${token}`);
+    if (record === undefined || !record.used || record.mesh !== true || record.introduced === true) {
+      throw new Error("This request to connect to the other computers is not valid");
+    }
+    if (Date.now() > record.expiresAt + BACK_GRACE_MS + BACK_TIMEOUT_MS) {
+      throw new Error("This request to connect to the other computers has expired");
+    }
+    await bb.storage.kv.set(`back:${token}`, { ...record, introduced: true } satisfies BackRecord);
+    const caller = [callerServerId, record.peerServerId ?? null];
+    const others = (await deps.peers()).filter(
+      (peer) =>
+        !caller.some((id) => id !== null && isPeer(peer, null, id)) &&
+        !(record.peerUrl != null && isPeer(peer, record.peerUrl, null)),
+    );
+    const invites = await Promise.all(
+      others.map(async (peer) => {
+        const label = await deps.label(peer).catch(() => hostOf(peer.url));
+        try {
+          const invite = await callPeer<Invite>(peer, "invite_create", { connectBack: true });
+          return { label, code: invite.code, error: null };
+        } catch (cause) {
+          return { label, code: null, error: errorText(cause) };
+        }
+      }),
+    );
+    return { invites };
+  }
+
   return {
     handlers: {
-      invite_create: ({ connectBack }: { connectBack: boolean }) => createInvite(connectBack),
+      invite_create: ({ connectBack, mesh }: { connectBack: boolean; mesh?: boolean }) =>
+        createInvite(connectBack, mesh === true),
       invite_status: ({ hostId }: { hostId: string }) => inviteStatus(hostId),
       invite_cancel: async ({ hostId }: { hostId: string }) => ({ ok: await cancelInvite(hostId) }),
       join_check: ({ code }: { code: string }) => checkJoin(code),
       join_start: ({ code }: { code: string }) => join(code),
       join_status: async ({ jobId }: { jobId: string }) => ({ job: jobs.get(jobId) ?? null }),
       peer_join: ({ code, token }: { code: string; token: string }) => peerJoin(code, token),
+      peer_introduce: ({ token, serverId: caller }: { token: string; serverId: string | null }) =>
+        introduce(token, caller),
     },
     /** Background upkeep: expired invites. */
     async run(signal: AbortSignal): Promise<void> {

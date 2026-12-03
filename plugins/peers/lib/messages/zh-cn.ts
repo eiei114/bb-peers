@@ -65,4 +65,11 @@ export const zhCn: Catalog = {
   "{n}m": "{n}分钟",
   "{n}h": "{n}小时",
   "{n}d": "{n}天",
+  "via {route}": "经由 {route}",
+  "{name} is not connected to any other computer": "{name} 没有连接其他电脑",
+  "Connecting to the other computers {name} is connected to": "正在连接 {name} 已连接的其他电脑",
+  "Connecting to {name} too, both ways": "同时与 {name} 双向连接",
+  "Also connect it to this computer's other computers": "同时连接这台电脑已连接的其他电脑",
+  "It connects with {names} too, both ways, so every computer sees every other's threads.": "它也会与 {names} 双向连接，每台电脑都能看到其他所有电脑的会话。",
+  "Then this computer connects with the other computers {name} is connected to, both ways.": "然后这台电脑会与 {name} 已连接的其他电脑双向连接。",
 };

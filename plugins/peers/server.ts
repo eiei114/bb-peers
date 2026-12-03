@@ -1,6 +1,7 @@
 // Peers — run threads on the other bb servers this machine is connected to,
 // as ordinary threads here: the Peers agent, opening a peer's thread here,
 // and where each such thread runs.
+import { join } from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { PEERS_CHANGED, rpcContract } from "./contract";
 import type { PeerServer, PeersChange, RemoteThread, ThreadTarget } from "./contract";
@@ -16,10 +17,10 @@ import {
   toExecutionOptions,
   toRemoteThread,
   unwrapThread,
-  webSocketHeaders,
-  webSocketUrl,
+  webSocketTarget,
   type PeerCredential,
 } from "./remote";
+import { forgetRoute, learnedFromConfig, onRouteChange, routeFailed, writeLearned, type PeerRoute } from "./routes";
 import { createConnect } from "./connect";
 import { languageSetting } from "./lib/shared/language";
 import {
@@ -48,6 +49,11 @@ const POLL_TICK_MS = 1_000;
 const INTEREST_MS = 2 * 60_000;
 const POLL_LIST_MS = 8_000;
 const POLL_ERROR_BACKOFF_MS = 15_000;
+// Each peer's routes (bb connect, Tailscale, ...) are read from its
+// /api/v1/system/config this often, and sooner after a failure.
+const LEARN_TICK_MS = 30_000;
+const LEARN_MS = 3 * 60_000;
+const LEARN_RETRY_MS = 60_000;
 
 function errorText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
@@ -246,7 +252,41 @@ export default async function plugin(bb: BbPluginApi) {
     peers,
     dir,
     changed: (serverId) => bb.realtime.publish(PEERS_CHANGED, { serverId, threadId: null } satisfies PeersChange),
+    label: async (peer) => (await directoryOf(peer))?.label ?? hostOf(peer.url),
   });
+
+  // ---- Routes -------------------------------------------------------------------
+  // Learn how each peer can be reached (bb connect, Tailscale, its own domain)
+  // from its own list, and save it beside the peer's credentials, where the
+  // provider bridge processes read it too (see routes.ts).
+  const learnedAt = new Map<string, number>();
+  async function learnRoutes(signal: AbortSignal): Promise<void> {
+    while (!signal.aborted) {
+      for (const peer of await peers().catch(() => [] as PeerCredential[])) {
+        if (signal.aborted) break;
+        if (Date.now() - (learnedAt.get(peer.id) ?? 0) < LEARN_MS) continue;
+        try {
+          const learned = learnedFromConfig(await remoteRequest(peer, "GET", "/api/v1/system/config"));
+          if (learned !== null && (await writeLearned(join(dir, peer.id), learned))) {
+            forgetRoute(peer.id);
+            bb.log.info(
+              `Peers: ${peer.id} can be reached via ${learned.routes.map((route) => `${route.name} (${route.url})`).join(", ") || "its joined address only"}`,
+            );
+          }
+          learnedAt.set(peer.id, Date.now());
+        } catch {
+          learnedAt.set(peer.id, Date.now() - LEARN_MS + LEARN_RETRY_MS);
+        }
+      }
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, LEARN_TICK_MS);
+        signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          resolve();
+        }, { once: true });
+      });
+    }
+  }
 
   bb.rpc.register(rpcContract, {
     ...connect.handlers,
@@ -462,6 +502,9 @@ export default async function plugin(bb: BbPluginApi) {
   bb.background.service("invite-sweep", {
     start: (signal) => connect.run(signal),
   });
+  bb.background.service("peer-routes", {
+    start: (signal) => learnRoutes(signal),
+  });
 
   // ---- `bb peers` -------------------------------------------------------
   // Threads on other machines are ordinary threads here (Peers agent), so
@@ -484,7 +527,10 @@ export default async function plugin(bb: BbPluginApi) {
         return {
           exitCode: 0,
           stdout: servers
-            .map((server) => `${server.id}  ${server.label}  ${server.ok ? "ok" : `error: ${server.error}`}`)
+            .map(
+              (server) =>
+                `${server.id}  ${server.label}  ${server.ok ? `ok${server.route === null ? "" : ` via ${server.route}`}` : `error: ${server.error}`}`,
+            )
             .join("\n"),
         };
       } catch (cause) {
@@ -502,6 +548,8 @@ interface Connection {
   attempt: number;
   timer: ReturnType<typeof setTimeout> | null;
   peer: PeerCredential;
+  /** The route the stream was opened on. */
+  route: PeerRoute | null;
   /** Fallback polling state, used while the stream is down. */
   polling: boolean;
   listPrint: Map<string, string> | null;
@@ -509,6 +557,10 @@ interface Connection {
 }
 
 type SocketCtor = new (url: string, init: { headers: Record<string, string> }) => WebSocket;
+
+function routeKey(peer: PeerCredential): string {
+  return peer.routes.map((route) => route.url).join(" ");
+}
 
 /**
  * Keeps one change stream per peer server open and turns its thread-list
@@ -534,6 +586,12 @@ class PeerWatcher {
 
   async run(signal: AbortSignal, discover: () => Promise<PeerCredential[]>): Promise<void> {
     this.stopped = false;
+    // A peer now reached another way: open its stream there right away
+    // (bb connect does not carry the stream; a tailnet address does).
+    const unsubscribe = onRouteChange((peerId) => {
+      const connection = this.connections.get(peerId);
+      if (connection !== undefined && !connection.live) this.reconnectNow(connection);
+    });
     const refresh = async () => {
       let found: PeerCredential[] = [];
       try {
@@ -557,6 +615,7 @@ class PeerWatcher {
             attempt: 0,
             timer: null,
             peer,
+            route: null,
             polling: false,
             listPrint: null,
             nextListAt: 0,
@@ -564,7 +623,10 @@ class PeerWatcher {
           this.connections.set(peer.id, connection);
           this.connect(connection);
         } else {
+          const moved = routeKey(existing.peer) !== routeKey(peer);
           existing.peer = peer;
+          // A new way to reach it (a tailnet address just learned, say): try the stream there now.
+          if (moved && !existing.live) this.reconnectNow(existing);
         }
       }
     };
@@ -581,6 +643,7 @@ class PeerWatcher {
       else signal.addEventListener("abort", () => resolve(), { once: true });
     });
     this.stopped = true;
+    unsubscribe();
     clearInterval(ticker);
     clearInterval(poller);
     for (const timer of this.pending.values()) clearTimeout(timer);
@@ -590,15 +653,37 @@ class PeerWatcher {
   }
 
   private connect(connection: Connection): void {
+    void this.open(connection);
+  }
+
+  private reconnectNow(connection: Connection): void {
+    if (this.stopped) return;
+    if (connection.timer !== null) clearTimeout(connection.timer);
+    connection.timer = null;
+    connection.attempt = 0;
+    this.connect(connection);
+  }
+
+  private async open(connection: Connection): Promise<void> {
     if (this.stopped) return;
     const Socket = (globalThis as { WebSocket?: unknown }).WebSocket as SocketCtor | undefined;
     if (Socket === undefined) return;
+    const previous = connection.socket;
     let socket: WebSocket;
     try {
-      socket = new Socket(webSocketUrl(connection.peer), { headers: webSocketHeaders(connection.peer) });
+      const target = await webSocketTarget(connection.peer);
+      // Closed, replaced, or already reconnected while the route was chosen.
+      if (this.stopped || this.connections.get(connection.peer.id) !== connection || connection.socket !== previous) return;
+      connection.route = target.route;
+      socket = new Socket(target.url, { headers: target.headers });
     } catch {
       this.scheduleReconnect(connection);
       return;
+    }
+    try {
+      previous?.close();
+    } catch {
+      // already closed
     }
     connection.socket = socket;
     socket.addEventListener("open", () => {
@@ -620,7 +705,11 @@ class PeerWatcher {
       const wasLive = connection.live;
       connection.socket = null;
       connection.live = false;
-      if (wasLive) this.signal({ serverId: connection.peer.id, threadId: null }, 0);
+      if (wasLive) {
+        this.signal({ serverId: connection.peer.id, threadId: null }, 0);
+        // A stream that was up dropped: its route may be down, so choose again.
+        if (connection.route !== null) routeFailed(connection.peer, connection.route);
+      }
       this.scheduleReconnect(connection);
     });
   }

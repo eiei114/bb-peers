@@ -135,13 +135,16 @@ function PeersSidebar() {
                     "size-1.5 shrink-0 rounded-full",
                     !server.ok ? "bg-destructive" : server.updates === "live" ? "bg-emerald-500" : "bg-muted-foreground/50",
                   )}
-                  title={
+                  title={[
                     !server.ok
                       ? t("Unreachable")
                       : server.updates === "live"
                         ? t("Live")
-                        : t("Checking for changes every few seconds")
-                  }
+                        : t("Checking for changes every few seconds"),
+                    server.ok && server.route !== null ? t("via {route}", { route: server.route }) : null,
+                  ]
+                    .filter((part) => part !== null)
+                    .join(" · ")}
                 />
               </div>
               {serverError !== null ? (
@@ -208,7 +211,11 @@ function PeersPage() {
                     <span className="block truncate text-xs text-muted-foreground">{server.url}</span>
                   </span>
                   <span className={cn("shrink-0 text-xs", server.ok ? "text-muted-foreground" : "text-destructive")}>
-                    {server.ok ? t("connected") : server.error}
+                    {server.ok
+                      ? server.route === null
+                        ? t("connected")
+                        : `${t("connected")} · ${t("via {route}", { route: server.route })}`
+                      : server.error}
                   </span>
                   {server.ok ? (
                     <Button variant="outline" size="sm" asChild>

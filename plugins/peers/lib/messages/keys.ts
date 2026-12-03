@@ -65,6 +65,13 @@ export const MESSAGE_KEYS = [
   "{n}m",
   "{n}h",
   "{n}d",
+  "via {route}",
+  "{name} is not connected to any other computer",
+  "Connecting to the other computers {name} is connected to",
+  "Connecting to {name} too, both ways",
+  "Also connect it to this computer's other computers",
+  "It connects with {names} too, both ways, so every computer sees every other's threads.",
+  "Then this computer connects with the other computers {name} is connected to, both ways.",
 ] as const;
 
 export type MessageKey = (typeof MESSAGE_KEYS)[number];

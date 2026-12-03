@@ -7,11 +7,13 @@
 // bb host daemon uses the same credential for agents' `bb` commands; this
 // module uses it to read and drive that server's threads over its HTTP API.
 // Credentials never leave the bb server process: RPC results carry no headers
-// or keys.
+// or keys. A peer reachable several ways (bb connect, Tailscale) is reached by
+// whichever answers; see routes.ts.
 import { readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExecutionOptions, Indicator, PeerServer, RemoteThread } from "./contract";
+import { currentRoute, readLearned, routeFailed, routeFor, routesFor, type PeerRoute } from "./routes";
 
 /** Where a peer project is checked out: a machine of that server and a path on it. */
 export interface ProjectSource {
@@ -27,9 +29,14 @@ const CACHE_MS = 60_000;
 const USER_AGENT = "bb-plugin-peers";
 
 export interface PeerCredential {
+  /** Its folder under the machines folder, named after the address it joined at. */
   id: string;
+  /** The address this computer joined it at; names it in messages. */
   url: string;
-  headers: Record<string, string>;
+  /** Every address to try, the joined one first. */
+  routes: PeerRoute[];
+  /** The peer's bb server id, once learned. */
+  serverId: string | null;
 }
 
 type Json = Record<string, unknown>;
@@ -76,10 +83,13 @@ export async function discoverPeers(dir: string): Promise<PeerCredential[]> {
         if (typeof value === "string") extra[key.toLowerCase()] = value;
       }
     }
+    const joinedUrl = url.replace(/\/+$/u, "");
+    const learned = await readLearned(join(dir, name));
     peers.push({
       id: name,
-      url: url.replace(/\/+$/u, ""),
-      headers: { authorization: `Bearer ${hostKey}`, ...extra },
+      url: joinedUrl,
+      routes: routesFor(joinedUrl, { authorization: `Bearer ${hostKey}`, ...extra }, learned),
+      serverId: learned?.serverId ?? null,
     });
   }
   return peers;
@@ -89,10 +99,30 @@ export class RemoteError extends Error {
   constructor(
     message: string,
     readonly status: number | null,
+    /** The route itself failed (no answer, or a gateway said the server is gone), so another may work. */
+    readonly routeDown = false,
+    /** The request may have reached the server before failing, so sending it again could repeat it. */
+    readonly maybeDelivered = true,
   ) {
     super(message);
     this.name = "RemoteError";
   }
+}
+
+/** Failures that happen before a request is sent: safe to send it again elsewhere. */
+const NOT_SENT = new Set([
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ECONNREFUSED",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "EADDRNOTAVAIL",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
+
+function notSent(cause: unknown): boolean {
+  const code = (cause as { cause?: { code?: unknown } } | null)?.cause?.code;
+  return typeof code === "string" && (NOT_SENT.has(code) || /^(ERR_TLS|CERT_|UNABLE_TO_|DEPTH_ZERO|SELF_SIGNED)/u.test(code));
 }
 
 export function hostOf(url: string): string {
@@ -103,8 +133,33 @@ export function hostOf(url: string): string {
   }
 }
 
+/**
+ * Call a peer's API on the route in use. When that route is down and the
+ * peer has another, choose again and send it there, unless it may already
+ * have arrived (a write that timed out, say).
+ */
 export async function remoteRequest(
   peer: PeerCredential,
+  method: "GET" | "POST",
+  path: string,
+  body?: unknown,
+): Promise<unknown> {
+  const route = await routeFor(peer);
+  try {
+    return await requestOn(peer, route, method, path, body);
+  } catch (cause) {
+    if (!(cause instanceof RemoteError) || !cause.routeDown || peer.routes.length < 2) throw cause;
+    routeFailed(peer, route);
+    if (method !== "GET" && cause.maybeDelivered) throw cause;
+    const next = await routeFor(peer);
+    if (next.url === route.url) throw cause;
+    return requestOn(peer, next, method, path, body);
+  }
+}
+
+async function requestOn(
+  peer: PeerCredential,
+  route: PeerRoute,
   method: "GET" | "POST",
   path: string,
   body?: unknown,
@@ -112,10 +167,10 @@ export async function remoteRequest(
   const isForm = body instanceof FormData;
   let response: Response;
   try {
-    response = await fetch(`${peer.url}${path}`, {
+    response = await fetch(`${route.url}${path}`, {
       method,
       headers: {
-        ...peer.headers,
+        ...route.headers,
         accept: "application/json",
         "user-agent": USER_AGENT,
         ...(body === undefined || isForm ? {} : { "content-type": "application/json" }),
@@ -125,7 +180,7 @@ export async function remoteRequest(
     });
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : String(cause);
-    throw new RemoteError(`${hostOf(peer.url)} is unreachable: ${reason}`, null);
+    throw new RemoteError(`${hostOf(peer.url)} is unreachable: ${reason}`, null, true, !notSent(cause));
   }
   if (response.status === 204) return null;
   const text = await response.text();
@@ -140,12 +195,17 @@ export async function remoteRequest(
     } catch {
       // keep the raw text
     }
+    // A gateway in front of the server (bb connect, a proxy) answering for a
+    // server it cannot reach. 503 means it did not pass the request on.
+    const gateway = response.status === 502 || response.status === 503 || response.status === 504;
     if (response.status === 503 && /offline/iu.test(detail)) {
-      throw new RemoteError(`${hostOf(peer.url)} is offline (the computer may be asleep)`, 503);
+      throw new RemoteError(`${hostOf(peer.url)} is offline (the computer may be asleep)`, 503, true, false);
     }
     throw new RemoteError(
       `${hostOf(peer.url)} answered HTTP ${response.status}${detail === "" ? "" : `: ${detail}`}`,
       response.status,
+      gateway,
+      response.status !== 503,
     );
   }
   if (text.trim() === "") return null;
@@ -156,12 +216,12 @@ export async function remoteRequest(
   }
 }
 
-export function webSocketUrl(peer: PeerCredential): string {
-  return `${peer.url.replace(/^http/u, "ws")}/ws`;
-}
-
-export function webSocketHeaders(peer: PeerCredential): Record<string, string> {
-  return { ...peer.headers, "user-agent": USER_AGENT };
+/** Where to open a peer's change stream: on the route in use. */
+export async function webSocketTarget(
+  peer: PeerCredential,
+): Promise<{ url: string; headers: Record<string, string>; route: PeerRoute }> {
+  const route = await routeFor(peer);
+  return { url: `${route.url.replace(/^http/u, "ws")}/ws`, headers: { ...route.headers, "user-agent": USER_AGENT }, route };
 }
 
 function str(value: unknown): string | null {
@@ -253,6 +313,7 @@ export function serverInfo(
     ok: error === null,
     error,
     updates: live ? "live" : "polling",
+    route: currentRoute(peer)?.name ?? null,
   };
 }
 
