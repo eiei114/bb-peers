@@ -1,6 +1,8 @@
-# bb-plugin-all-machines
+# bb-plugin-peer-line
 
-A sidebar thread list for [bb](https://github.com/get-bb/bb) that puts every
+Part of the Peers family of [bb](https://github.com/get-bb/bb) plugins.
+
+A sidebar thread list with three lines per thread that puts every
 machine's threads in one list, newest first:
 
 - this computer's threads, and
@@ -19,14 +21,14 @@ is already open here is listed once.
 ## Setup
 
 ```sh
-bb plugin install all-machines@bb-community   # or: bb plugin install .
+bb plugin install peer-line@bb-community   # or: bb plugin install .
 ```
 
 bb uses it as the sidebar's thread list when no other list plugin is
 installed. To pick it or switch back: Settings → Appearance → Thread list, or
 
 ```sh
-bb settings ui set sidebar.threadListProvider all-machines/all-machines
+bb settings ui set sidebar.threadListProvider peer-line/peer-line
 bb settings ui set sidebar.threadListProvider thread-list/thread-list
 ```
 

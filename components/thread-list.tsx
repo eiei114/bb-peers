@@ -225,7 +225,7 @@ function useVisibleRange(scrollElement: HTMLElement, list: HTMLElement | null, c
   return range;
 }
 
-export function AllMachinesThreadList({ activeThreadId, onNavigate, experimental_scrollElement }: PluginThreadListProps) {
+export function PeerLineThreadList({ activeThreadId, onNavigate, experimental_scrollElement }: PluginThreadListProps) {
   const sidebar = useSidebarThreads();
   const peers = usePeerThreads();
   const { providers } = useProviders();

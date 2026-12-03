@@ -1,4 +1,5 @@
-A sidebar thread list with every machine's threads in one list, newest first.
+A sidebar thread list with three lines per thread (project and status, title,
+machine and agent) and every machine's threads in one list, newest first.
 
 ## What you get
 
