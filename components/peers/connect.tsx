@@ -232,10 +232,15 @@ function InviteFlow({ onClose }: { onClose: () => void }) {
           <p className="text-xs text-muted-foreground">
             {status?.state === "expired" ? t("This code has expired.", "このコードは期限切れです。") : remaining(invite.expiresAt, now)}
             {" · "}
-            {t(
-              "Anyone with this code can add their computer to this bb, so send it only to yourself.",
-              "このコードがあれば誰でもこの bb に PC を追加できます。自分の PC にだけ渡してください。",
-            )}
+            {both
+              ? t(
+                  "Whoever uses this code can run agents on this computer, so use it only on your own computer.",
+                  "このコードを使った人は、この PC でエージェントを動かせるようになります。自分の PC でだけ使ってください。",
+                )
+              : t(
+                  "Whoever uses this code adds their computer to this bb, so use it only on your own computer.",
+                  "このコードを使うと、その PC がこの bb に追加されます。自分の PC でだけ使ってください。",
+                )}
           </p>
         </>
       )}

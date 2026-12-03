@@ -54,6 +54,8 @@ interface BackRecord {
   expiresAt: number;
   used: boolean;
   jobId: string | null;
+  /** The computer that asked to be joined back. */
+  peerName: string | null;
 }
 
 function errorText(cause: unknown): string {
@@ -317,7 +319,7 @@ export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
       const record: InviteRecord = { hostId, expiresAt: command.expiresAt, token };
       await bb.storage.kv.set(`invite:${hostId}`, record);
       if (token !== null) {
-        const back: BackRecord = { hostId, expiresAt: command.expiresAt, used: false, jobId: null };
+        const back: BackRecord = { hostId, expiresAt: command.expiresAt, used: false, jobId: null, peerName: null };
         await bb.storage.kv.set(`back:${token}`, back);
       }
       const me = await self();
@@ -350,8 +352,10 @@ export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
     const state = await hostJoined(hostId);
     if (state === null) return { state: "gone", machineName: null, back: null };
     let back: JoinJob | null = null;
+    let asked: BackRecord | undefined;
     if (record?.token) {
       const backRecord = await bb.storage.kv.get<BackRecord>(`back:${record.token}`);
+      if (backRecord?.used === true) asked = backRecord;
       if (backRecord?.jobId) back = jobs.get(backRecord.jobId) ?? null;
       else if (backRecord?.used === true) {
         // Asked to join back, but this computer had already joined that one.
@@ -367,7 +371,8 @@ export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
         };
       }
     }
-    if (state.joined) return { state: "joined", machineName: state.name, back };
+    // A computer that had joined before skips joining and only asks to be joined back.
+    if (state.joined || asked !== undefined) return { state: "joined", machineName: state.name ?? asked?.peerName ?? null, back };
     if (record === undefined || Date.now() > record.expiresAt) return { state: "expired", machineName: null, back: null };
     return { state: "waiting", machineName: null, back: null };
   }
@@ -532,19 +537,23 @@ export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
     return startJoin(invite);
   }
 
-  /** The server this one invited asks to be joined back. */
+  /**
+   * The computer this one invited asks to be joined back. The token came in
+   * the invite code, which the person made here with "both ways" on; the
+   * caller has joined this server with it or had joined it before.
+   */
   async function peerJoin(code: string, token: string): Promise<{ jobId: string | null; already: boolean }> {
     const record = await bb.storage.kv.get<BackRecord>(`back:${token}`);
     if (record === undefined || record.used) throw new Error("This request to connect back is not valid");
     if (Date.now() > record.expiresAt + BACK_GRACE_MS) throw new Error("This request to connect back has expired");
-    if ((await hostJoined(record.hostId))?.joined !== true) throw new Error("The invited computer has not joined yet");
     const invite = decodeInvite(code);
+    const used: BackRecord = { ...record, used: true, peerName: invite.n };
     if ((await joinedPeer(invite.u)) !== undefined) {
-      await bb.storage.kv.set(`back:${token}`, { ...record, used: true } satisfies BackRecord);
+      await bb.storage.kv.set(`back:${token}`, used);
       return { jobId: null, already: true };
     }
     const job = startJoin({ ...invite, t: null });
-    await bb.storage.kv.set(`back:${token}`, { ...record, used: true, jobId: job.id } satisfies BackRecord);
+    await bb.storage.kv.set(`back:${token}`, { ...used, jobId: job.id } satisfies BackRecord);
     return { jobId: job.id, already: false };
   }
 
