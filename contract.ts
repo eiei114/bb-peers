@@ -1,4 +1,4 @@
-// Shared RPC contract between server.ts and app.tsx (and the All machines
+// Shared RPC contract between server.ts and app.tsx (and the Peer Line
 // plugin, which calls these by name). app.tsx imports types only; the
 // schemas run at the wire boundary on the server.
 import { defineRpcContract } from "@get-bb/plugin-sdk";

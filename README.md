@@ -23,7 +23,7 @@ computer it belongs to.
   `ffmpeg`, when it has one), so the agent on the other computer can see them.
 
 For one sidebar list with every computer's threads, newest first, add
-[bb-plugin-all-machines](https://github.com/eiei114/bb-plugin-all-machines).
+[bb-plugin-peer-line](https://github.com/eiei114/bb-plugin-peer-line).
 
 ## Setup
 
