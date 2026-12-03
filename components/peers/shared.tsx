@@ -1,19 +1,15 @@
 // Small pieces the Peers pages share: loaders that follow the server's
-// change signal, labels in the browser's language, and plain building blocks.
+// change signal, labels in the chosen language, and plain building blocks.
 import { useCallback, useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { useRealtime } from "@get-bb/plugin-sdk/app";
 import { PEERS_CHANGED, type PeersChange } from "@/lib/signal";
+import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 export const PANEL_PATH = "peers";
 
-const japanese = typeof navigator !== "undefined" && navigator.language.toLowerCase().startsWith("ja");
-
-/** The English or Japanese text, by the browser's language. */
-export function t(english: string, japaneseText: string): string {
-  return japanese ? japaneseText : english;
-}
+export { t, useLanguage } from "@/lib/i18n";
 
 export function errorText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
@@ -22,12 +18,12 @@ export function errorText(cause: unknown): string {
 export function relativeTime(epochMs: number): string {
   if (epochMs <= 0) return "";
   const seconds = Math.max(0, Math.round((Date.now() - epochMs) / 1000));
-  if (seconds < 60) return t("now", "今");
+  if (seconds < 60) return t("now");
   const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 60) return t("{n}m", { n: minutes });
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  return `${Math.round(hours / 24)}d`;
+  if (hours < 24) return t("{n}h", { n: hours });
+  return t("{n}d", { n: Math.round(hours / 24) });
 }
 
 /**

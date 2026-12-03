@@ -37,7 +37,7 @@ function useEvery(tick: () => void, ms: number, active: boolean) {
 function remaining(expiresAt: number, now: number): string {
   const seconds = Math.max(0, Math.round((expiresAt - now) / 1000));
   const text = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-  return t(`Expires in ${text}`, `有効期限 あと ${text}`);
+  return t("Expires in {time}", { time: text });
 }
 
 async function copyText(text: string, fallback: HTMLTextAreaElement | null): Promise<boolean> {
@@ -87,14 +87,14 @@ function JoinSteps({ job, name }: { job: JoinJob; name: string }) {
       <ol className="flex flex-col gap-1.5">
         <Step state={job.install === "running" ? "running" : job.install}>
           {job.install === "skipped"
-            ? t(`Already connected to ${name}`, `${name} には接続済み`)
-            : t(`Connecting to ${name} (installs bb's machine service; a minute or two)`, `${name} に接続（bb のマシンサービスを入れます。1〜2分）`)}
+            ? t("Already connected to {name}", { name })
+            : t("Connecting to {name} (installs bb's machine service; a minute or two)", { name })}
         </Step>
         {job.back === "off" ? null : (
           <Step state={backStep(job)}>
             {job.back === "already"
-              ? t(`${name} was already connected to this computer`, `${name} からこの PC へは接続済み`)
-              : t(`${name} connects to this computer`, `${name} からこの PC へ接続`)}
+              ? t("{name} was already connected to this computer", { name })
+              : t("{name} connects to this computer", { name })}
           </Step>
         )}
       </ol>
@@ -106,7 +106,7 @@ function JoinSteps({ job, name }: { job: JoinJob; name: string }) {
             className="text-xs text-muted-foreground underline-offset-2 hover:underline"
             onClick={() => setShowLog((value) => !value)}
           >
-            {showLog ? t("Hide details", "詳細を隠す") : t("Show details", "詳細を表示")}
+            {showLog ? t("Hide details") : t("Show details")}
           </button>
           {showLog ? (
             <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-muted/50 p-2 text-xs">
@@ -164,30 +164,24 @@ function InviteFlow({ onClose }: { onClose: () => void }) {
     return (
       <div className="flex flex-col gap-3">
         <p className="text-muted-foreground">
-          {t(
-            "Make a one-time code here, then paste it in Peers on the other computer.",
-            "ここで1回だけ使えるコードを作り、もう一方の PC の Peers に貼り付けます。",
-          )}
+          {t("Make a one-time code here, then paste it in Peers on the other computer.")}
         </p>
         <label className="flex items-start gap-2">
           <Checkbox checked={both} onCheckedChange={(value) => setBoth(value === true)} className="mt-0.5" />
           <span>
-            {t("Connect both ways", "双方向に接続する")}
+            {t("Connect both ways")}
             <span className="block text-xs text-muted-foreground">
-              {t(
-                "Each computer sees the other's threads. Off: only the other computer sees this one's.",
-                "お互いのスレッドが見えます。オフにすると、相手の PC からこの PC のスレッドが見えるだけになります。",
-              )}
+              {t("Each computer sees the other's threads. Off: only the other computer sees this one's.")}
             </span>
           </span>
         </label>
         {error === null ? null : <Notice tone="error">{error}</Notice>}
         <div className="flex gap-2">
           <Button onClick={() => void create()} disabled={busy}>
-            {busy ? t("Creating…", "作成中…") : t("Create invite code", "招待コードを作成")}
+            {busy ? t("Creating…") : t("Create invite code")}
           </Button>
           <Button variant="ghost" onClick={onClose} disabled={busy}>
-            {t("Cancel", "キャンセル")}
+            {t("Cancel")}
           </Button>
         </div>
       </div>
@@ -195,16 +189,13 @@ function InviteFlow({ onClose }: { onClose: () => void }) {
   }
 
   const joined = status?.state === "joined";
-  const name = status?.machineName ?? t("The other computer", "相手の PC");
+  const name = status?.machineName ?? t("The other computer");
   return (
     <div className="flex flex-col gap-3">
       {joined ? null : (
         <>
           <p>
-            {t(
-              "On the other computer, open Peers → Join with a code, and paste this code.",
-              "もう一方の PC で Peers →「コードで参加」を開き、このコードを貼り付けてください。",
-            )}
+            {t("On the other computer, open Peers → Join with a code, and paste this code.")}
           </p>
           <div className="flex items-stretch gap-2">
             <textarea
@@ -226,31 +217,25 @@ function InviteFlow({ onClose }: { onClose: () => void }) {
               }
             >
               <Icon name={copied ? "Check" : "Copy"} className="size-4" />
-              {copied ? t("Copied", "コピー済み") : t("Copy", "コピー")}
+              {copied ? t("Copied") : t("Copy")}
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">
-            {status?.state === "expired" ? t("This code has expired.", "このコードは期限切れです。") : remaining(invite.expiresAt, now)}
+            {status?.state === "expired" ? t("This code has expired.") : remaining(invite.expiresAt, now)}
             {" · "}
             {both
-              ? t(
-                  "Whoever uses this code can run agents on this computer, so use it only on your own computer.",
-                  "このコードを使った人は、この PC でエージェントを動かせるようになります。自分の PC でだけ使ってください。",
-                )
-              : t(
-                  "Whoever uses this code adds their computer to this bb, so use it only on your own computer.",
-                  "このコードを使うと、その PC がこの bb に追加されます。自分の PC でだけ使ってください。",
-                )}
+              ? t("Whoever uses this code can run agents on this computer, so use it only on your own computer.")
+              : t("Whoever uses this code adds their computer to this bb, so use it only on your own computer.")}
           </p>
         </>
       )}
       <ol className="flex flex-col gap-1.5">
         <Step state={joined ? "done" : status?.state === "expired" || status?.state === "gone" ? "failed" : "running"}>
           {joined
-            ? t(`${name} joined this computer`, `${name} がこの PC に接続しました`)
+            ? t("{name} joined this computer", { name })
             : status?.state === "gone"
-              ? t("The invite was removed", "招待は削除されました")
-              : t("Waiting for the other computer…", "相手の PC を待っています…")}
+              ? t("The invite was removed")
+              : t("Waiting for the other computer…")}
         </Step>
         {both ? (
           <Step
@@ -266,14 +251,14 @@ function InviteFlow({ onClose }: { onClose: () => void }) {
                     : "done"
             }
           >
-            {t(`This computer connects to ${name}`, `この PC から ${name} へ接続`)}
+            {t("This computer connects to {name}", { name })}
           </Step>
         ) : null}
       </ol>
       {status?.back?.error ? <Notice tone="error">{status.back.error}</Notice> : null}
       <div className="flex gap-2">
         {joined ? (
-          <Button onClick={onClose}>{t("Done", "完了")}</Button>
+          <Button onClick={onClose}>{t("Done")}</Button>
         ) : status?.state === "expired" || status?.state === "gone" ? (
           <>
             <Button
@@ -282,15 +267,15 @@ function InviteFlow({ onClose }: { onClose: () => void }) {
                 setStatus(null);
               }}
             >
-              {t("Make a new code", "コードを作り直す")}
+              {t("Make a new code")}
             </Button>
             <Button variant="ghost" onClick={onClose}>
-              {t("Close", "閉じる")}
+              {t("Close")}
             </Button>
           </>
         ) : (
           <Button variant="ghost" onClick={() => void cancel()}>
-            {t("Cancel invite", "招待を取り消す")}
+            {t("Cancel invite")}
           </Button>
         )}
       </div>
@@ -351,14 +336,11 @@ function JoinFlow({ onClose }: { onClose: () => void }) {
           <>
             {job.state === "done" && job.back !== "failed" ? (
               <p>
-                {t(
-                  `Connected. ${job.serverLabel}'s threads show up in the Peers sidebar.`,
-                  `接続しました。${job.serverLabel} のスレッドが Peers のサイドバーに出ます。`,
-                )}
+                {t("Connected. {name}'s threads show up in the Peers sidebar.", { name: job.serverLabel })}
               </p>
             ) : null}
             <div className="flex gap-2">
-              <Button onClick={onClose}>{job.state === "done" ? t("Done", "完了") : t("Close", "閉じる")}</Button>
+              <Button onClick={onClose}>{job.state === "done" ? t("Done") : t("Close")}</Button>
               {job.state === "failed" ? (
                 <Button
                   variant="ghost"
@@ -367,7 +349,7 @@ function JoinFlow({ onClose }: { onClose: () => void }) {
                     setCheck(null);
                   }}
                 >
-                  {t("Try again", "やり直す")}
+                  {t("Try again")}
                 </Button>
               ) : null}
             </div>
@@ -390,27 +372,21 @@ function JoinFlow({ onClose }: { onClose: () => void }) {
         </div>
         {check.problem === "self" ? (
           <Notice tone="error">
-            {t("This code was made on this computer. Paste it on the other one.", "このコードはこの PC で作られたものです。もう一方の PC に貼り付けてください。")}
+            {t("This code was made on this computer. Paste it on the other one.")}
           </Notice>
         ) : check.problem === "expired" ? (
-          <Notice tone="error">{t("This code has expired. Make a new one.", "このコードは期限切れです。作り直してください。")}</Notice>
+          <Notice tone="error">{t("This code has expired. Make a new one.")}</Notice>
         ) : check.problem === "joined" ? (
           <Notice>
             {check.connectBack
-              ? t(
-                  `This computer is already connected to ${check.serverLabel}. Continue to let it connect to this computer too.`,
-                  `この PC は ${check.serverLabel} に接続済みです。続けると、${check.serverLabel} からこの PC への接続だけ行います。`,
-                )
-              : t(`This computer is already connected to ${check.serverLabel}.`, `この PC は ${check.serverLabel} に接続済みです。`)}
+              ? t("This computer is already connected to {name}. Continue to let it connect to this computer too.", { name: check.serverLabel })
+              : t("This computer is already connected to {name}.", { name: check.serverLabel })}
           </Notice>
         ) : (
           <p className="text-muted-foreground">
-            {t(
-              `This installs bb's machine service here, the same as Settings → Machines → Add a machine on ${check.serverLabel}.`,
-              `この PC に bb のマシンサービスを入れます（${check.serverLabel} の 設定 → Machines → Add a machine と同じ処理です）。`,
-            )}
+            {t("This installs bb's machine service here, the same as Settings → Machines → Add a machine on {name}.", { name: check.serverLabel })}
             {check.connectBack
-              ? ` ${t(`Then ${check.serverLabel} connects to this computer the same way.`, `そのあと ${check.serverLabel} からもこの PC へ同じように接続します。`)}`
+              ? ` ${t("Then {name} connects to this computer the same way.", { name: check.serverLabel })}`
               : ""}
           </p>
         )}
@@ -418,11 +394,11 @@ function JoinFlow({ onClose }: { onClose: () => void }) {
         <div className="flex gap-2">
           {blocked ? null : (
             <Button onClick={() => void start()} disabled={busy}>
-              {busy ? t("Starting…", "開始中…") : t("Connect", "接続する")}
+              {busy ? t("Starting…") : t("Connect")}
             </Button>
           )}
           <Button variant="ghost" onClick={() => setCheck(null)} disabled={busy}>
-            {t("Back", "戻る")}
+            {t("Back")}
           </Button>
         </div>
       </div>
@@ -432,10 +408,7 @@ function JoinFlow({ onClose }: { onClose: () => void }) {
   return (
     <div className="flex flex-col gap-3">
       <p className="text-muted-foreground">
-        {t(
-          "Paste the invite code made in Peers on the other computer.",
-          "もう一方の PC の Peers で作った招待コードを貼り付けてください。",
-        )}
+        {t("Paste the invite code made in Peers on the other computer.")}
       </p>
       <textarea
         value={code}
@@ -447,10 +420,10 @@ function JoinFlow({ onClose }: { onClose: () => void }) {
       {error === null ? null : <Notice tone="error">{error}</Notice>}
       <div className="flex gap-2">
         <Button onClick={() => void next()} disabled={busy || code.trim() === ""}>
-          {busy ? t("Checking…", "確認中…") : t("Next", "次へ")}
+          {busy ? t("Checking…") : t("Next")}
         </Button>
         <Button variant="ghost" onClick={onClose} disabled={busy}>
-          {t("Cancel", "キャンセル")}
+          {t("Cancel")}
         </Button>
       </div>
     </div>
@@ -468,23 +441,20 @@ export function ConnectCard({ highlight }: { highlight?: boolean }) {
         highlight === true && mode === "none" ? "border-foreground/30" : "border-border",
       )}
     >
-      <h2 className="font-medium">{t("Connect a computer", "PC を接続")}</h2>
+      <h2 className="font-medium">{t("Connect a computer")}</h2>
       {mode === "none" ? (
         <>
           <p className="text-muted-foreground">
-            {t(
-              "Invite on one computer, join with the code on the other. Both need bb with Peers.",
-              "片方の PC で招待し、もう片方でそのコードを使って参加します。両方に bb と Peers が必要です。",
-            )}
+            {t("Invite on one computer, join with the code on the other. Both need bb with Peers.")}
           </p>
           <div className="flex flex-wrap gap-2">
             <Button onClick={() => setMode("invite")}>
               <Icon name="UserPlus" className="size-4" />
-              {t("Invite a computer", "PC を招待")}
+              {t("Invite a computer")}
             </Button>
             <Button variant="outline" onClick={() => setMode("join")}>
               <Icon name="KeyRound" className="size-4" />
-              {t("Join with a code", "コードで参加")}
+              {t("Join with a code")}
             </Button>
           </div>
         </>

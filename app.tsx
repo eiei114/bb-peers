@@ -25,6 +25,7 @@ import {
   relativeTime,
   t,
   useCoalescedLoader,
+  useLanguage,
   usePeersChanges,
   usePolling,
 } from "@/components/peers/shared";
@@ -63,7 +64,7 @@ function ThreadRow({ thread, busy, onOpen }: { thread: RemoteThread; busy: boole
           {detail === "" ? null : <span className="block truncate text-xs text-muted-foreground">{detail}</span>}
         </span>
         <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-          {busy ? t("Opening…", "開いています…") : relativeTime(thread.activityAt)}
+          {busy ? t("Opening…") : relativeTime(thread.activityAt)}
         </span>
       </button>
     </li>
@@ -71,6 +72,7 @@ function ThreadRow({ thread, busy, onOpen }: { thread: RemoteThread; busy: boole
 }
 
 function PeersSidebar() {
+  useLanguage();
   const nav = useBbNavigate();
   const rpc = useRpc<typeof rpcContract>();
   const { state, error, reload } = usePeerThreads();
@@ -83,7 +85,7 @@ function PeersSidebar() {
       const { threadId: localThreadId } = await rpc.call("thread_mirror", { serverId, threadId });
       nav.toThread(localThreadId);
     } catch (cause) {
-      showErrorToast({ error: cause, fallbackMessage: t("Could not open that thread", "スレッドを開けませんでした") });
+      showErrorToast({ error: cause, fallbackMessage: t("Could not open that thread") });
     } finally {
       setOpening(null);
     }
@@ -102,7 +104,7 @@ function PeersSidebar() {
           variant="ghost"
           size="icon"
           className="size-6 text-muted-foreground"
-          aria-label={t("Refresh", "更新")}
+          aria-label={t("Refresh")}
           onClick={() => reload()}
         >
           <Icon name="RefreshCw" className="size-3.5" />
@@ -112,12 +114,12 @@ function PeersSidebar() {
         {error !== null ? (
           <Notice tone="error">{error}</Notice>
         ) : state === null ? (
-          <Notice>{t("Loading…", "読み込み中…")}</Notice>
+          <Notice>{t("Loading…")}</Notice>
         ) : state.length === 0 ? (
           <div className="flex flex-col gap-2 px-1 pt-1">
-            <Notice>{t("Not connected to another computer yet.", "まだ他の PC に接続していません。")}</Notice>
+            <Notice>{t("Not connected to another computer yet.")}</Notice>
             <Button variant="outline" size="sm" onClick={() => nav.toPluginPanel(PANEL_PATH)}>
-              {t("Connect a computer", "PC を接続")}
+              {t("Connect a computer")}
             </Button>
           </div>
         ) : (
@@ -135,17 +137,17 @@ function PeersSidebar() {
                   )}
                   title={
                     !server.ok
-                      ? t("Unreachable", "接続できません")
+                      ? t("Unreachable")
                       : server.updates === "live"
-                        ? t("Live", "リアルタイム")
-                        : t("Checking for changes every few seconds", "数秒ごとに更新を確認")
+                        ? t("Live")
+                        : t("Checking for changes every few seconds")
                   }
                 />
               </div>
               {serverError !== null ? (
                 <p className="px-2 text-xs text-destructive">{serverError}</p>
               ) : threads === null ? null : threads.length === 0 ? (
-                <p className="px-2 text-xs text-muted-foreground">{t("No threads", "スレッドなし")}</p>
+                <p className="px-2 text-xs text-muted-foreground">{t("No threads")}</p>
               ) : (
                 <ul className="space-y-0.5">
                   {threads.map((thread) => (
@@ -169,6 +171,7 @@ function PeersSidebar() {
 // ---- The Peers page -------------------------------------------------------------
 
 function PeersPage() {
+  useLanguage();
   const rpc = useRpc<typeof rpcContract>();
   const [servers, setServers] = useState<PeerServer[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -190,15 +193,12 @@ function PeersPage() {
       <div className="mx-auto box-border flex w-full max-w-2xl flex-col gap-4 px-4 py-6 text-sm">
         <h1 className="text-base font-medium">Peers</h1>
         <p className="text-muted-foreground">
-          {t(
-            "Connect this bb to the bb on your other computers. Their threads open here as ordinary threads and keep running on their own computer. To start one, pick the Peers agent in the composer.",
-            "この bb を、他の PC の bb とつなぎます。相手のスレッドはここで通常のスレッドとして開き、処理は相手の PC で続きます。新しく始めるときは、入力欄でエージェントに Peers を選びます。",
-          )}
+          {t("Connect this bb to the bb on your other computers. Their threads open here as ordinary threads and keep running on their own computer. To start one, pick the Peers agent in the composer.")}
         </p>
         {error === null ? null : <Notice tone="error">{error}</Notice>}
         {servers === null || servers.length === 0 ? null : (
           <section className="flex flex-col gap-2">
-            <h2 className="font-medium">{t("Connected computers", "接続中の PC")}</h2>
+            <h2 className="font-medium">{t("Connected computers")}</h2>
             <ul className="divide-y divide-border rounded-lg border border-border">
               {servers.map((server) => (
                 <li key={server.id} className="flex items-center gap-2 px-3 py-2">
@@ -208,12 +208,12 @@ function PeersPage() {
                     <span className="block truncate text-xs text-muted-foreground">{server.url}</span>
                   </span>
                   <span className={cn("shrink-0 text-xs", server.ok ? "text-muted-foreground" : "text-destructive")}>
-                    {server.ok ? t("connected", "接続中") : server.error}
+                    {server.ok ? t("connected") : server.error}
                   </span>
                   {server.ok ? (
                     <Button variant="outline" size="sm" asChild>
                       <a href={server.url} target="_blank" rel="noreferrer">
-                        {t("Open", "開く")}
+                        {t("Open")}
                       </a>
                     </Button>
                   ) : null}
@@ -268,10 +268,11 @@ export default definePluginApp((app) => {
       );
       return useThreadTargets(wanted);
     },
-    component: ({ thread, data }) => {
+    component: function PeerMachineRow({ thread, data }) {
+      useLanguage();
       if (thread.providerId !== PEERS_PROVIDER_ID) return null;
       const target = data.get(thread.id);
-      return <MachineLabel text={target?.serverLabel ?? "Peer"} title={`Runs on ${targetText(target)}`} />;
+      return <MachineLabel text={target?.serverLabel ?? "Peer"} title={t("Runs on {name}", { name: targetText(target) })} />;
     },
   });
 
@@ -285,11 +286,12 @@ export default definePluginApp((app) => {
       const state = useThread(threadId);
       return state.status === "ready" && state.thread.providerId === PEERS_PROVIDER_ID;
     },
-    summary: ({ threadId }) => {
+    summary: function PeerMachineSummary({ threadId }) {
+      useLanguage();
       const wanted = useMemo(() => [{ id: threadId }], [threadId]);
       const targets = useThreadTargets(wanted);
       const text = targetText(targets.get(threadId));
-      return <MachineLabel text={text} title={`Runs on ${text}`} />;
+      return <MachineLabel text={text} title={t("Runs on {name}", { name: text })} />;
     },
   });
 });

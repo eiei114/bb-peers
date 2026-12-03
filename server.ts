@@ -21,6 +21,7 @@ import {
   type PeerCredential,
 } from "./remote";
 import { createConnect } from "./connect";
+import { languageSetting } from "./lib/language";
 import {
   AUTO_MODEL_ID,
   PEERS_PROVIDER_ID,
@@ -61,6 +62,8 @@ export default async function plugin(bb: BbPluginApi) {
         "Where this machine's bb host daemon keeps the servers it joined. Leave empty for ~/.bb-machines.",
       default: "",
     },
+    // Read by the app; see lib/i18n.ts.
+    language: languageSetting,
   });
   const { machinesDir: dirSetting } = await settings.get();
   const dir = machinesDir(typeof dirSetting === "string" ? dirSetting : "");

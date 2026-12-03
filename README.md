@@ -44,6 +44,14 @@ minutes. With **Connect both ways**, whoever uses it also has your computer
 join theirs, which lets them run agents on it, so use a code only on your own
 computers. An invite nobody used is removed when it expires.
 
+## Language
+
+Peers' pages are in English, Japanese, Simplified Chinese, Traditional
+Chinese, Korean, Spanish, French or German. By default they follow your
+system's language and use English when that is none of these. To pick one:
+Settings → Plugins → Peers → Language. Messages from bb itself (such as
+connection errors) stay as bb writes them.
+
 ## CLI and agents
 
 ```sh
