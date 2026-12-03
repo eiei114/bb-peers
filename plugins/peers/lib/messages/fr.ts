@@ -73,4 +73,7 @@ export const fr: Catalog = {
   "It connects with {names} too, both ways, so every computer sees every other's threads.": "Il se connecte aussi à {names} dans les deux sens : chaque ordinateur voit les fils de tous les autres.",
   "Then this computer connects with the other computers {name} is connected to, both ways.": "Ensuite, cet ordinateur se connecte dans les deux sens aux autres ordinateurs connectés à {name}.",
   "Connecting runs the installer {host} sends, on this computer. Use only codes you made yourself on your own computers.": "La connexion exécute sur cet ordinateur le programme d'installation envoyé par {host}. N'utilisez que des codes que vous avez créés vous-même sur vos propres ordinateurs.",
+  "Connect by": "Se connecter par",
+  "Automatic (whichever answers)": "Automatique (celui qui répond)",
+  "{route} only": "{route} uniquement",
 };

@@ -14,7 +14,11 @@
 // this computer's machine key. A relay route is used only when it is the one
 // this computer joined at, since the relay also needs the per-machine header
 // it was given then.
-import { readFile, rename, writeFile } from "node:fs/promises";
+//
+// The person can instead pick one kind of route for a peer (Tailscale only,
+// bb connect only); that choice is kept in peers-route-choice.json in the same
+// folder, and only routes of that kind are used.
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export type RouteKind = "local-network" | "private-overlay" | "relay" | "custom";
@@ -43,6 +47,7 @@ export interface LearnedRoutes {
 }
 
 export const ROUTES_FILE = "peers-routes.json";
+export const CHOICE_FILE = "peers-route-choice.json";
 /** A route that answered stays chosen this long, then is checked again in the background. */
 const RECHECK_MS = 5 * 60_000;
 /** ...and this long while a better-ranked route exists that did not answer. */
@@ -129,6 +134,37 @@ export async function writeLearned(folder: string, learned: LearnedRoutes): Prom
   await writeFile(temporary, text, { mode: 0o600 });
   await rename(temporary, file);
   return true;
+}
+
+/** The kind of route chosen for a peer; null when Peers picks whichever answers. */
+export async function readChoice(folder: string): Promise<RouteKind | null> {
+  try {
+    const value: unknown = JSON.parse(await readFile(join(folder, CHOICE_FILE), "utf8"));
+    return isObject(value) ? kindOf(value.use) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function writeChoice(folder: string, use: RouteKind | null): Promise<void> {
+  const file = join(folder, CHOICE_FILE);
+  if (use === null) {
+    await rm(file, { force: true });
+    return;
+  }
+  const temporary = `${file}.${process.pid}.tmp`;
+  await writeFile(temporary, `${JSON.stringify({ use }, null, 2)}\n`, { mode: 0o600 });
+  await rename(temporary, file);
+}
+
+/** The ways a peer can be reached, one per kind, best first: what can be chosen. */
+export function routeOptions(routes: PeerRoute[]): Array<{ kind: RouteKind; name: string }> {
+  const options: Array<{ kind: RouteKind; name: string }> = [];
+  for (const route of [...routes].sort((a, b) => rank(a) - rank(b))) {
+    if (route.kind === null || options.some((option) => option.kind === route.kind)) continue;
+    options.push({ kind: route.kind, name: route.name ?? route.kind });
+  }
+  return options;
 }
 
 /**

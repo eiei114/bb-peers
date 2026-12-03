@@ -17,7 +17,8 @@ computer it belongs to.
   both ways.
 - **bb connect and Tailscale**: a computer reachable both ways is reached by
   whichever answers, Tailscale first, and Peers moves to the other when one
-  stops answering.
+  stops answering. Or pick one: **Connect by** → *Tailscale only* or *bb
+  connect only* next to the computer on the Peers page.
 - **Peers agent**: pick **Peers** as the agent in the normal new-thread
   composer and a model such as *MacBook Pro · Claude Code · Sonnet*. The
   thread is an ordinary thread here — sidebar, timeline, approvals, questions,
@@ -61,6 +62,12 @@ the best one that answers: Tailscale, then bb connect, then a domain of its
 own. Over Tailscale a thread list also updates live; over
 bb connect it is checked every few seconds instead. `bb peers servers` and the
 Peers page say which way each computer is reached now.
+
+To reach a computer only one way, choose it under **Connect by** next to the
+computer on the Peers page, or run `bb peers route <server> tailscale` (or
+`bb-connect`, or `auto` to go back). Peers then uses only that way and does
+not move to the other when it stops answering. The choice is kept in
+`peers-route-choice.json` in that computer's folder under `~/.bb-machines`.
 
 Peers sends this computer's machine key only over HTTPS. A computer that joined
 through bb connect can use that computer's Tailscale address as well; one that
@@ -108,6 +115,7 @@ connection errors) stay as bb writes them.
 
 ```sh
 bb peers servers [--json]    # connected servers and whether they answer
+bb peers route <server> tailscale|bb-connect|auto   # reach one only one way, or either
 ```
 
 A Peers thread is an ordinary thread, so agents read and message it with

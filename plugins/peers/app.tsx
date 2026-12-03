@@ -173,6 +173,59 @@ function PeersSidebar() {
 
 // ---- The Peers page -------------------------------------------------------------
 
+/** Names for a chosen way the peer no longer lists. */
+const ROUTE_KIND_NAMES: Record<NonNullable<PeerServer["use"]>, string> = {
+  "local-network": "Local network",
+  "private-overlay": "Tailscale",
+  relay: "bb connect",
+  custom: "Own address",
+};
+
+/** Reach a computer by whichever way answers, or only one way (Tailscale, bb connect). */
+function RouteChoice({ server, onChanged }: { server: PeerServer; onChanged: () => void }) {
+  const rpc = useRpc<typeof rpcContract>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const options =
+    server.use !== null && !server.routes.some((route) => route.kind === server.use)
+      ? [...server.routes, { kind: server.use, name: ROUTE_KIND_NAMES[server.use] }]
+      : server.routes;
+  const choose = async (value: string) => {
+    const use = value === "" ? null : (options.find((option) => option.kind === value)?.kind ?? null);
+    setBusy(true);
+    setError(null);
+    try {
+      await rpc.call("route_use", { serverId: server.id, use });
+      onChanged();
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pl-6 text-xs text-muted-foreground">
+      <label className="flex items-center gap-2">
+        <span>{t("Connect by")}</span>
+        <select
+          value={server.use ?? ""}
+          disabled={busy}
+          onChange={(event) => void choose(event.target.value)}
+          className="h-7 rounded-md border border-input bg-background px-2 text-xs text-foreground disabled:opacity-50"
+        >
+          <option value="">{t("Automatic (whichever answers)")}</option>
+          {options.map((option) => (
+            <option key={option.kind} value={option.kind}>
+              {t("{route} only", { route: option.name })}
+            </option>
+          ))}
+        </select>
+      </label>
+      {error === null ? null : <span className="text-destructive">{error}</span>}
+    </div>
+  );
+}
+
 function PeersPage() {
   useLanguage();
   const rpc = useRpc<typeof rpcContract>();
@@ -204,26 +257,29 @@ function PeersPage() {
             <h2 className="font-medium">{t("Connected computers")}</h2>
             <ul className="divide-y divide-border rounded-lg border border-border">
               {servers.map((server) => (
-                <li key={server.id} className="flex items-center gap-2 px-3 py-2">
-                  <Icon name="Monitor" className="size-4 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{server.label}</span>
-                    <span className="block truncate text-xs text-muted-foreground">{server.url}</span>
-                  </span>
-                  <span className={cn("shrink-0 text-xs", server.ok ? "text-muted-foreground" : "text-destructive")}>
-                    {server.ok
-                      ? server.route === null
-                        ? t("connected")
-                        : `${t("connected")} · ${t("via {route}", { route: server.route })}`
-                      : server.error}
-                  </span>
-                  {server.ok ? (
-                    <Button variant="outline" size="sm" asChild>
-                      <a href={server.url} target="_blank" rel="noreferrer">
-                        {t("Open")}
-                      </a>
-                    </Button>
-                  ) : null}
+                <li key={server.id} className="flex flex-col gap-1.5 px-3 py-2">
+                  <div className="flex items-center gap-2">
+                    <Icon name="Monitor" className="size-4 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium">{server.label}</span>
+                      <span className="block truncate text-xs text-muted-foreground">{server.url}</span>
+                    </span>
+                    <span className={cn("shrink-0 text-xs", server.ok ? "text-muted-foreground" : "text-destructive")}>
+                      {server.ok
+                        ? server.route === null
+                          ? t("connected")
+                          : `${t("connected")} · ${t("via {route}", { route: server.route })}`
+                        : server.error}
+                    </span>
+                    {server.ok ? (
+                      <Button variant="outline" size="sm" asChild>
+                        <a href={server.url} target="_blank" rel="noreferrer">
+                          {t("Open")}
+                        </a>
+                      </Button>
+                    ) : null}
+                  </div>
+                  {server.routes.length > 1 || server.use !== null ? <RouteChoice server={server} onChanged={reload} /> : null}
                 </li>
               ))}
             </ul>

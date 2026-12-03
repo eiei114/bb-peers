@@ -7,6 +7,8 @@ import { z } from "zod";
 export { PEERS_CHANGED } from "./lib/signal";
 export type { PeersChange } from "./lib/signal";
 
+export const routeKindSchema = z.enum(["local-network", "private-overlay", "relay", "custom"]);
+
 export const peerServerSchema = z.object({
   /** Folder name under ~/.bb-machines, e.g. "my-mac.getbb.app". */
   id: z.string(),
@@ -20,6 +22,10 @@ export const peerServerSchema = z.object({
   updates: z.enum(["live", "polling"]),
   /** The way it is reached now ("bb connect", "Tailscale"), when known. */
   route: z.string().nullable(),
+  /** The ways it can be reached, one per kind, best first: what can be chosen. */
+  routes: z.array(z.object({ kind: routeKindSchema, name: z.string() })),
+  /** The kind of route chosen for it; null when Peers picks whichever answers. */
+  use: routeKindSchema.nullable(),
 });
 export type PeerServer = z.infer<typeof peerServerSchema>;
 
@@ -203,6 +209,11 @@ export const rpcContract = defineRpcContract({
   servers_list: {
     input: z.null(),
     output: z.object({ servers: z.array(peerServerSchema) }),
+  },
+  /** Reach a peer only one way (a route kind it has), or null to use whichever answers. */
+  route_use: {
+    input: serverRef.extend({ use: routeKindSchema.nullable() }),
+    output: z.object({ ok: z.boolean() }),
   },
   threads_list: {
     input: serverRef.extend({ archived: z.boolean().optional() }),

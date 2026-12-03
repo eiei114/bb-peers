@@ -73,4 +73,7 @@ export const ko: Catalog = {
   "It connects with {names} too, both ways, so every computer sees every other's threads.": "{names}에도 양방향으로 연결되어, 모든 컴퓨터가 서로의 스레드를 볼 수 있습니다.",
   "Then this computer connects with the other computers {name} is connected to, both ways.": "그런 다음 이 컴퓨터는 {name}에 연결된 다른 컴퓨터와도 양방향으로 연결합니다.",
   "Connecting runs the installer {host} sends, on this computer. Use only codes you made yourself on your own computers.": "연결하면 {host}가 보내는 설치 프로그램을 이 컴퓨터에서 실행합니다. 자신의 컴퓨터에서 직접 만든 코드만 사용하세요.",
+  "Connect by": "연결 방법",
+  "Automatic (whichever answers)": "자동 (응답하는 쪽)",
+  "{route} only": "{route}만",
 };

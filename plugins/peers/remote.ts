@@ -13,7 +13,17 @@ import { readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExecutionOptions, Indicator, PeerServer, RemoteThread } from "./contract";
-import { currentRoute, readLearned, routeFailed, routeFor, routesFor, type PeerRoute } from "./routes";
+import {
+  currentRoute,
+  readChoice,
+  readLearned,
+  routeFailed,
+  routeFor,
+  routeOptions,
+  routesFor,
+  type PeerRoute,
+  type RouteKind,
+} from "./routes";
 
 /** Where a peer project is checked out: a machine of that server and a path on it. */
 export interface ProjectSource {
@@ -33,10 +43,33 @@ export interface PeerCredential {
   id: string;
   /** The address this computer joined it at; names it in messages. */
   url: string;
-  /** Every address to try, the joined one first. */
+  /** Every address to try, the joined one first; only the chosen kind's when one is chosen. */
   routes: PeerRoute[];
   /** The peer's bb server id, once learned. */
   serverId: string | null;
+  /** The kind of route the person chose; null when Peers picks whichever answers. */
+  use: RouteKind | null;
+  /** The ways it can be reached, one per kind, to choose from. */
+  options: Array<{ kind: RouteKind; name: string }>;
+}
+
+const KIND_NAMES: Record<RouteKind, string> = {
+  "local-network": "the local network",
+  "private-overlay": "Tailscale",
+  relay: "bb connect",
+  custom: "its own address",
+};
+
+/** A peer whose chosen way to reach it is gone has no route; say so instead of "no address". */
+function checkRoutes(peer: PeerCredential): void {
+  if (peer.routes.length > 0 || peer.use === null) return;
+  const name = peer.options.find((option) => option.kind === peer.use)?.name ?? KIND_NAMES[peer.use];
+  throw new RemoteError(
+    `${hostOf(peer.url)} cannot be reached by ${name} now. Choose Automatic or another way in Peers.`,
+    null,
+    false,
+    false,
+  );
 }
 
 type Json = Record<string, unknown>;
@@ -85,11 +118,15 @@ export async function discoverPeers(dir: string): Promise<PeerCredential[]> {
     }
     const joinedUrl = url.replace(/\/+$/u, "");
     const learned = await readLearned(join(dir, name));
+    const all = routesFor(joinedUrl, { authorization: `Bearer ${hostKey}`, ...extra }, learned);
+    const use = await readChoice(join(dir, name));
     peers.push({
       id: name,
       url: joinedUrl,
-      routes: routesFor(joinedUrl, { authorization: `Bearer ${hostKey}`, ...extra }, learned),
+      routes: use === null ? all : all.filter((route) => route.kind === use),
       serverId: learned?.serverId ?? null,
+      use,
+      options: routeOptions(all),
     });
   }
   return peers;
@@ -144,6 +181,7 @@ export async function remoteRequest(
   path: string,
   body?: unknown,
 ): Promise<unknown> {
+  checkRoutes(peer);
   const route = await routeFor(peer);
   try {
     return await requestOn(peer, route, method, path, body);
@@ -231,7 +269,10 @@ async function requestOn(
 export async function webSocketTarget(
   peer: PeerCredential,
 ): Promise<{ url: string; headers: Record<string, string>; route: PeerRoute }> {
+  checkRoutes(peer);
   const route = await routeFor(peer);
+  // The stream carries the same key as requests: HTTPS (wss) addresses only.
+  if (!route.url.startsWith("https://")) throw new Error(`${hostOf(route.url)} is an address without HTTPS`);
   return { url: `${route.url.replace(/^http/u, "ws")}/ws`, headers: { ...route.headers, "user-agent": USER_AGENT }, route };
 }
 
@@ -325,6 +366,8 @@ export function serverInfo(
     error,
     updates: live ? "live" : "polling",
     route: currentRoute(peer)?.name ?? null,
+    routes: peer.options,
+    use: peer.use,
   };
 }
 

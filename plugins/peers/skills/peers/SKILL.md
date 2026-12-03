@@ -10,7 +10,10 @@ example the user's other computer). Its own threads live on that server.
 
 ```sh
 bb peers servers [--json]    # connected servers and whether they answer
+bb peers route <server> tailscale|bb-connect|auto   # reach one only one way, or either
 ```
+
+Change the route only when the user asks for it.
 
 ## Peers threads
 

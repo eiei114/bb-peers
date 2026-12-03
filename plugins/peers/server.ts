@@ -20,7 +20,16 @@ import {
   webSocketTarget,
   type PeerCredential,
 } from "./remote";
-import { forgetRoute, learnedFromConfig, onRouteChange, routeFailed, writeLearned, type PeerRoute } from "./routes";
+import {
+  forgetRoute,
+  learnedFromConfig,
+  onRouteChange,
+  routeFailed,
+  writeChoice,
+  writeLearned,
+  type PeerRoute,
+  type RouteKind,
+} from "./routes";
 import { createConnect } from "./connect";
 import { languageSetting } from "./lib/shared/language";
 import {
@@ -288,9 +297,27 @@ export default async function plugin(bb: BbPluginApi) {
     }
   }
 
+  /** Reach a peer only one way, or (null) by whichever answers; takes effect now. */
+  async function useRoute(ref: string, use: RouteKind | null): Promise<PeerCredential> {
+    const peer = await findPeer(ref);
+    if (use !== null && !peer.options.some((option) => option.kind === use)) {
+      throw new Error(`${hostOf(peer.url)} cannot be reached that way now`);
+    }
+    await writeChoice(join(dir, peer.id), use);
+    forgetRoute(peer.id);
+    const updated = (await peers()).find((candidate) => candidate.id === peer.id) ?? peer;
+    watcher.update(updated);
+    bb.realtime.publish(PEERS_CHANGED, { serverId: peer.id, threadId: null } satisfies PeersChange);
+    return updated;
+  }
+
   bb.rpc.register(rpcContract, {
     ...connect.handlers,
     servers_list: async () => ({ servers: await listServers() }),
+    route_use: async ({ serverId, use }) => {
+      await useRoute(serverId, use);
+      return { ok: true };
+    },
     threads_list: async ({ serverId, archived }) => ({
       threads: await listThreads(await findPeer(serverId), archived ?? false),
     }),
@@ -512,13 +539,53 @@ export default async function plugin(bb: BbPluginApi) {
   bb.cli.register({
     name: "peers",
     summary: "List the other bb servers this machine is connected to",
-    commands: [{ name: "servers", summary: "List peer servers", usage: "bb peers servers [--json]" }],
+    commands: [
+      { name: "servers", summary: "List peer servers", usage: "bb peers servers [--json]" },
+      {
+        name: "route",
+        summary: "Reach a peer server only one way, or by whichever answers",
+        usage: "bb peers route <server> auto|tailscale|bb-connect",
+      },
+    ],
     async run(argv) {
       const args = [...argv];
       const json = args.includes("--json");
-      const [command] = args.filter((arg) => arg !== "--json");
+      const [command, ...rest] = args.filter((arg) => arg !== "--json");
+      const usage = "Usage: bb peers servers [--json]\n       bb peers route <server> auto|tailscale|bb-connect";
+      if (command === "route") {
+        const [ref, way] = rest;
+        if (ref === undefined || way === undefined) return { exitCode: 1, stdout: usage };
+        try {
+          const peer = await findPeer(ref);
+          const plain = (text: string) => text.toLowerCase().replace(/[\s_-]+/gu, "");
+          const wanted = plain(way);
+          const aliases: Record<string, RouteKind> = {
+            tailscale: "private-overlay",
+            bbconnect: "relay",
+            relay: "relay",
+            local: "local-network",
+            localnetwork: "local-network",
+            custom: "custom",
+          };
+          const use =
+            wanted === "auto" || wanted === "automatic"
+              ? null
+              : (peer.options.find((option) => plain(option.name) === wanted || plain(option.kind) === wanted)?.kind ??
+                aliases[wanted]);
+          const ways = ["auto", ...peer.options.map((option) => option.name)].join(", ");
+          if (use === undefined) return { exitCode: 1, stderr: `Unknown way "${way}". ${peer.id} can be reached by: ${ways}` };
+          const updated = await useRoute(peer.id, use);
+          const name = updated.options.find((option) => option.kind === use)?.name;
+          return {
+            exitCode: 0,
+            stdout: use === null ? `${peer.id}: whichever way answers (${ways})` : `${peer.id}: ${name ?? use} only`,
+          };
+        } catch (cause) {
+          return { exitCode: 1, stderr: errorText(cause) };
+        }
+      }
       if (command !== "servers") {
-        return { exitCode: command === undefined || command === "help" ? 0 : 1, stdout: "Usage: bb peers servers [--json]" };
+        return { exitCode: command === undefined || command === "help" ? 0 : 1, stdout: usage };
       }
       try {
         const servers = await listServers();
@@ -529,7 +596,7 @@ export default async function plugin(bb: BbPluginApi) {
           stdout: servers
             .map(
               (server) =>
-                `${server.id}  ${server.label}  ${server.ok ? `ok${server.route === null ? "" : ` via ${server.route}`}` : `error: ${server.error}`}`,
+                `${server.id}  ${server.label}  ${server.ok ? `ok${server.route === null ? "" : ` via ${server.route}`}` : `error: ${server.error}`}${server.use === null ? "" : " (chosen)"}`,
             )
             .join("\n"),
         };
@@ -606,29 +673,7 @@ class PeerWatcher {
           this.connections.delete(id);
         }
       }
-      for (const peer of found) {
-        const existing = this.connections.get(peer.id);
-        if (existing === undefined) {
-          const connection: Connection = {
-            socket: null,
-            live: false,
-            attempt: 0,
-            timer: null,
-            peer,
-            route: null,
-            polling: false,
-            listPrint: null,
-            nextListAt: 0,
-          };
-          this.connections.set(peer.id, connection);
-          this.connect(connection);
-        } else {
-          const moved = routeKey(existing.peer) !== routeKey(peer);
-          existing.peer = peer;
-          // A new way to reach it (a tailnet address just learned, say): try the stream there now.
-          if (moved && !existing.live) this.reconnectNow(existing);
-        }
-      }
+      for (const peer of found) this.update(peer);
     };
     await refresh();
     const ticker = setInterval(() => {
@@ -650,6 +695,49 @@ class PeerWatcher {
     this.pending.clear();
     for (const connection of this.connections.values()) this.close(connection);
     this.connections.clear();
+  }
+
+  /** A peer as found now: start watching it, or follow a change in how it is reached. */
+  update(peer: PeerCredential): void {
+    const existing = this.connections.get(peer.id);
+    if (existing === undefined) {
+      const connection: Connection = {
+        socket: null,
+        live: false,
+        attempt: 0,
+        timer: null,
+        peer,
+        route: null,
+        polling: false,
+        listPrint: null,
+        nextListAt: 0,
+      };
+      this.connections.set(peer.id, connection);
+      this.connect(connection);
+      return;
+    }
+    const moved = routeKey(existing.peer) !== routeKey(peer);
+    existing.peer = peer;
+    if (!moved) return;
+    // The stream is on a route no longer used (another way was chosen): drop it
+    // and open it again on what is used now.
+    const route = existing.route;
+    const socket = existing.socket;
+    if (socket !== null && route !== null && !peer.routes.some((candidate) => candidate.url === route.url)) {
+      const wasLive = existing.live;
+      existing.socket = null;
+      existing.live = false;
+      try {
+        socket.close();
+      } catch {
+        // already closed
+      }
+      if (wasLive) this.signal({ serverId: peer.id, threadId: null }, 0);
+      this.reconnectNow(existing);
+      return;
+    }
+    // A new way to reach it (a tailnet address just learned, say): try the stream there now.
+    if (!existing.live) this.reconnectNow(existing);
   }
 
   private connect(connection: Connection): void {
