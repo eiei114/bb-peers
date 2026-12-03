@@ -165,10 +165,21 @@ async function requestOn(
   body?: unknown,
 ): Promise<unknown> {
   const isForm = body instanceof FormData;
+  // The route's headers hold this computer's key (and for bb connect its
+  // machine header), so they go only to an HTTPS address and only to it.
+  if (!route.url.startsWith("https://")) {
+    throw new RemoteError(
+      `${hostOf(route.url)} is an address without HTTPS, so Peers does not send this computer's key to it. Connect again over bb connect or Tailscale.`,
+      null,
+      true,
+      false,
+    );
+  }
   let response: Response;
   try {
     response = await fetch(`${route.url}${path}`, {
       method,
+      redirect: "error",
       headers: {
         ...route.headers,
         accept: "application/json",

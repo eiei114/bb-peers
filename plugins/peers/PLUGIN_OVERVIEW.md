@@ -29,7 +29,11 @@ way.
 
 - The other computer must be on and reachable (bb connect or Tailscale).
 - An invite code lets whoever uses it connect to this bb (and, both ways, run
-  agents on this computer); use it only on your own computers.
+  agents on this computer); use it only on your own computers. Joining with a
+  code runs the installer its address sends, so paste only codes you made
+  yourself. Only HTTPS addresses are used.
+- Connected computers trust each other fully; if one is compromised, the ones
+  it is connected to are exposed too.
 - After bb releases an idle Peers session, activity on the other computer
   shows up when the thread is next used here.
 - It uses the machine credential bb gives an enrolled machine. If bb later

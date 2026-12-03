@@ -89,6 +89,13 @@ join theirs, which lets them run agents on it, so use a code only on your own
 computers. With **Also connect it to this computer's other computers**, the
 same goes for each of those. An invite nobody used is removed when it expires.
 
+Joining with a code runs the installer that the address in it sends, as
+running the command **Add a machine** prints would. Paste only codes you made
+yourself on your own computers: a code from someone else can run anything on
+this computer. Peers takes only codes for an HTTPS address (bb connect and
+Tailscale both are) and sends this computer's key only over HTTPS, without
+following redirects.
+
 ## Language
 
 Peers' pages are in English, Japanese, Simplified Chinese, Traditional
@@ -142,6 +149,10 @@ workspace; the local thread's environment is only a placeholder bb requires.
 ## Limits
 
 - The other computer must be on and reachable.
+- Connected computers trust each other fully: a computer that joined this bb
+  can run agents on it. If one of them is compromised, treat the computers it
+  is connected to as exposed too. **Also connect it to this computer's other
+  computers** connects more of them.
 - A Peers thread follows its peer thread while bb keeps its session open.
   After bb releases an idle session, activity on the other computer shows up
   when the thread is next used here.

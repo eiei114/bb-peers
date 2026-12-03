@@ -72,4 +72,5 @@ export const zhTw: Catalog = {
   "Also connect it to this computer's other computers": "同時連線這台電腦已連線的其他電腦",
   "It connects with {names} too, both ways, so every computer sees every other's threads.": "它也會與 {names} 雙向連線，每台電腦都能看到其他所有電腦的對話。",
   "Then this computer connects with the other computers {name} is connected to, both ways.": "接著這台電腦會與 {name} 已連線的其他電腦雙向連線。",
+  "Connecting runs the installer {host} sends, on this computer. Use only codes you made yourself on your own computers.": "連線時會在這台電腦上執行 {host} 傳來的安裝程式。請只使用你自己在自己的電腦上產生的代碼。",
 };

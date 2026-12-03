@@ -72,4 +72,5 @@ export const ja: Catalog = {
   "Also connect it to this computer's other computers": "この PC が接続している他の PC ともつなぐ",
   "It connects with {names} too, both ways, so every computer sees every other's threads.": "{names} とも双方向に接続し、どの PC からも他のすべての PC のスレッドが見えるようになります。",
   "Then this computer connects with the other computers {name} is connected to, both ways.": "さらに、{name} が接続している他の PC とも双方向に接続します。",
+  "Connecting runs the installer {host} sends, on this computer. Use only codes you made yourself on your own computers.": "接続すると、{host} が送るインストーラをこの PC で実行します。自分の PC で自分が作ったコードだけを使ってください。",
 };

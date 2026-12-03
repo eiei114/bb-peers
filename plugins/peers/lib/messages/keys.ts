@@ -72,6 +72,7 @@ export const MESSAGE_KEYS = [
   "Also connect it to this computer's other computers",
   "It connects with {names} too, both ways, so every computer sees every other's threads.",
   "Then this computer connects with the other computers {name} is connected to, both ways.",
+  "Connecting runs the installer {host} sends, on this computer. Use only codes you made yourself on your own computers.",
 ] as const;
 
 export type MessageKey = (typeof MESSAGE_KEYS)[number];

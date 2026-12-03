@@ -112,6 +112,13 @@ export function decodeInvite(code: string): InvitePayload {
   ) {
     throw new Error("That invite code is incomplete. Copy it again with the Copy button.");
   }
+  // Joining runs the installer the address sends and hands it this
+  // computer's key, so a plain-HTTP address could be swapped on the way.
+  if (!value.u.startsWith("https://")) {
+    throw new Error(
+      "That invite code is for an address without HTTPS, so Peers will not use it. Set up bb connect or Tailscale on the other computer and make a new code.",
+    );
+  }
   return {
     u: value.u.replace(/\/+$/u, ""),
     c: value.c,
@@ -226,6 +233,8 @@ async function runInstaller(invite: InvitePayload, onLine: (line: string) => voi
   try {
     response = await fetch(url, {
       headers: { "X-BB-Enrollment": invite.c, "user-agent": USER_AGENT },
+      // The enrollment secret goes to the address in the code and nowhere else.
+      redirect: "error",
       signal: AbortSignal.timeout(60_000),
     });
   } catch (cause) {
@@ -354,6 +363,11 @@ export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
       if (isLoopback(serverUrl)) {
         throw new Error(
           "Other computers cannot reach this bb yet. Set up bb connect or Tailscale in Settings → Machines, then try again.",
+        );
+      }
+      if (!serverUrl.startsWith("https://")) {
+        throw new Error(
+          "Other computers reach this bb at an address without HTTPS, and Peers connects only over HTTPS. Set up bb connect or Tailscale in Settings → Machines, then try again.",
         );
       }
       const token = connectBack ? randomBytes(24).toString("base64url") : null;

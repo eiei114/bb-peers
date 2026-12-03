@@ -72,4 +72,5 @@ export const de: Catalog = {
   "Also connect it to this computer's other computers": "Auch mit den anderen Computern dieses Computers verbinden",
   "It connects with {names} too, both ways, so every computer sees every other's threads.": "Er verbindet sich auch mit {names} in beide Richtungen, sodass jeder Computer die Threads aller anderen sieht.",
   "Then this computer connects with the other computers {name} is connected to, both ways.": "Danach verbindet sich dieser Computer in beide Richtungen mit den anderen Computern, die mit {name} verbunden sind.",
+  "Connecting runs the installer {host} sends, on this computer. Use only codes you made yourself on your own computers.": "Beim Verbinden führt dieser Computer das Installationsprogramm aus, das {host} sendet. Verwende nur Codes, die du selbst auf deinen eigenen Computern erstellt hast.",
 };

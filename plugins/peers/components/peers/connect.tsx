@@ -335,6 +335,15 @@ function InviteFlow({ onClose }: { onClose: () => void }) {
 
 // ---- This computer joins another ------------------------------------------------
 
+/** The host of an invite's address, which the code's maker does not choose the way it chooses the name. */
+function addressHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
 function JoinFlow({ onClose }: { onClose: () => void }) {
   const rpc = useRpc<typeof rpcContract>();
   const [code, setCode] = useState("");
@@ -442,6 +451,13 @@ function JoinFlow({ onClose }: { onClose: () => void }) {
               ? ` ${t("Then this computer connects with the other computers {name} is connected to, both ways.", { name: check.serverLabel })}`
               : ""}
           </p>
+        )}
+        {blocked ? null : (
+          <Notice>
+            {t("Connecting runs the installer {host} sends, on this computer. Use only codes you made yourself on your own computers.", {
+              host: addressHost(check.serverUrl),
+            })}
+          </Notice>
         )}
         {error === null ? null : <Notice tone="error">{error}</Notice>}
         <div className="flex gap-2">
