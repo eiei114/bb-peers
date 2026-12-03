@@ -130,7 +130,7 @@ export default async function plugin(bb: BbPluginApi) {
   bb.providers.register({
     id: PEERS_PROVIDER_ID,
     displayName: "Peers",
-    icon: "Server",
+    icon: "peers/peers",
     maintenance: { health: true, usage: false, installation: false },
     capabilities: {
       supportsServiceTier: false,

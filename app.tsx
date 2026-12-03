@@ -290,7 +290,7 @@ export default definePluginApp((app) => {
   app.slots.navPanel({
     id: "peers",
     title: "Peers",
-    icon: "Server",
+    icon: "peers/peers",
     path: PANEL_PATH,
     component: PeersPage,
     experimental_sidebar: PeersSidebar,

@@ -17,7 +17,10 @@
     "name": "Peers",
     "description": "See and drive the threads of other bb servers this machine has joined: a sidebar of their threads, a conversation view with follow-ups, and `bb peers` for agents.",
     "branding": {
-      "icon": "Server"
+      "icon": "./assets/icon.svg",
+      "experimental_icons": {
+        "peers": "./assets/icon.svg"
+      }
     },
     "server": "./server.ts",
     "app": "./app.tsx",
