@@ -27,7 +27,7 @@ import {
 } from "@/components/peers/shared";
 import { ThreadPage } from "@/components/peers/thread-page";
 
-const LIST_POLL_MS = 10_000;
+const LIST_POLL_MS = 30_000;
 const LIST_LIVE_POLL_MS = 90_000;
 const LIST_MIN_GAP_MS = 1_500;
 
@@ -149,7 +149,7 @@ function PeersSidebar({ subPath }: { subPath: string }) {
                     "size-1.5 shrink-0 rounded-full",
                     !server.ok ? "bg-destructive" : server.updates === "live" ? "bg-emerald-500" : "bg-muted-foreground/50",
                   )}
-                  title={!server.ok ? "Unreachable" : server.updates === "live" ? "Live" : "Polling"}
+                  title={!server.ok ? "Unreachable" : server.updates === "live" ? "Live" : "Checking for changes every few seconds"}
                 />
                 <Button
                   variant="ghost"
@@ -229,7 +229,7 @@ function HomePage() {
                   <span className="block truncate text-xs text-muted-foreground">{server.url}</span>
                 </span>
                 <span className={cn("shrink-0 text-xs", server.ok ? "text-muted-foreground" : "text-destructive")}>
-                  {server.ok ? (server.updates === "live" ? "connected · live" : "connected · polling") : server.error}
+                  {server.ok ? (server.updates === "live" ? "connected · live" : "connected · auto refresh") : server.error}
                 </span>
                 {server.ok ? (
                   <Button variant="outline" size="sm" asChild>

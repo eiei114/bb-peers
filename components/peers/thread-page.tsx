@@ -39,9 +39,11 @@ interface ThreadView {
   webUrl: string;
 }
 
+// Changes arrive as signals from the server side (its stream, or its own
+// polling when the stream is down); these are only a safety net.
 const LIVE_SAFETY_POLL_MS = 45_000;
-const BUSY_POLL_MS = 2_500;
-const IDLE_POLL_MS = 10_000;
+const BUSY_POLL_MS = 12_000;
+const IDLE_POLL_MS = 30_000;
 
 function isWorking(thread: RemoteThread | undefined): boolean {
   return thread?.indicator === "runtime" || thread?.indicator === "queued-waiting";
@@ -296,10 +298,14 @@ export function ThreadPage({ serverId, threadId }: { serverId: string; threadId:
         {view === null ? null : (
           <span
             className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground sm:flex"
-            title={live ? "Updates arrive as they happen" : "Live updates are unavailable; refreshing periodically"}
+            title={
+              live
+                ? "Updates arrive as they happen"
+                : "The peer's change stream is unavailable; checking for changes every few seconds"
+            }
           >
             <span className={cn("size-1.5 rounded-full", live ? "bg-emerald-500" : "bg-muted-foreground/50")} />
-            {live ? "Live" : "Polling"}
+            {live ? "Live" : "Auto"}
           </span>
         )}
         {working ? (

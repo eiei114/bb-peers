@@ -38,6 +38,16 @@ const REDISCOVER_MS = 60_000;
 const PUBLISH_DEBOUNCE_MS = 350;
 const RECONNECT_MIN_MS = 3_000;
 const RECONNECT_MAX_MS = 120_000;
+// When a peer's change stream cannot open (bb connect admits machine
+// credentials on /api only, not on /ws), the watcher polls cheap endpoints
+// instead, but only while someone is looking at that peer.
+const POLL_TICK_MS = 1_000;
+const INTEREST_MS = 2 * 60_000;
+const POLL_THREAD_MS = 2_000;
+const POLL_LIST_WATCHING_MS = 4_000;
+const POLL_LIST_MS = 8_000;
+const POLL_ERROR_BACKOFF_MS = 15_000;
+const POLL_MAX_THREADS = 5;
 
 function errorText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
@@ -134,6 +144,7 @@ export default async function plugin(bb: BbPluginApi) {
   }
 
   async function listThreads(peer: PeerCredential, archived = false): Promise<RemoteThread[]> {
+    watcher.touch(peer.id);
     const dirInfo = await directoryOf(peer);
     const query = new URLSearchParams({
       limit: String(THREAD_PAGE),
@@ -742,6 +753,12 @@ interface Connection {
   timer: ReturnType<typeof setTimeout> | null;
   peer: PeerCredential;
   subscribed: Set<string>;
+  /** Fallback polling state, used while the stream is down. */
+  polling: boolean;
+  listPrint: Map<string, string> | null;
+  seqs: Map<string, number>;
+  nextListAt: number;
+  nextThreadsAt: number;
 }
 
 type SocketCtor = new (url: string, init: { headers: Record<string, string> }) => WebSocket;
@@ -750,13 +767,15 @@ type SocketCtor = new (url: string, init: { headers: Record<string, string> }) =
  * Keeps one change stream per peer server open and turns its thread events
  * into debounced `peers-changed` signals for the page. The list stream is
  * always on; a thread's detail stream is on while someone looks at it
- * (each `thread_view` renews a short lease). When a stream is down the page
- * falls back to polling.
+ * (each `thread_view` renews a short lease). When a stream is down it polls
+ * the thread list and the watched threads' timeline position instead, and
+ * signals the same way.
  */
 class PeerWatcher {
   private readonly connections = new Map<string, Connection>();
   private readonly leases = new Map<string, Map<string, number>>();
   private readonly pending = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly interest = new Map<string, number>();
   private stopped = false;
 
   constructor(private readonly publish: (change: PeersChange) => void) {}
@@ -765,7 +784,13 @@ class PeerWatcher {
     return this.connections.get(peerId)?.live === true;
   }
 
+  /** Someone is looking at this peer's threads; keep its fallback polling on. */
+  touch(peerId: string): void {
+    this.interest.set(peerId, Date.now() + INTEREST_MS);
+  }
+
   watch(peerId: string, threadId: string): void {
+    this.touch(peerId);
     let threads = this.leases.get(peerId);
     if (threads === undefined) {
       threads = new Map();
@@ -802,6 +827,11 @@ class PeerWatcher {
             timer: null,
             peer,
             subscribed: new Set(),
+            polling: false,
+            listPrint: null,
+            seqs: new Map(),
+            nextListAt: 0,
+            nextThreadsAt: 0,
           };
           this.connections.set(peer.id, connection);
           this.connect(connection);
@@ -818,12 +848,16 @@ class PeerWatcher {
         this.syncSubscriptions(connection);
       }
     }, Math.min(PING_MS, REDISCOVER_MS));
+    const poller = setInterval(() => {
+      for (const connection of this.connections.values()) void this.pollChanges(connection);
+    }, POLL_TICK_MS);
     await new Promise<void>((resolve) => {
       if (signal.aborted) resolve();
       else signal.addEventListener("abort", () => resolve(), { once: true });
     });
     this.stopped = true;
     clearInterval(ticker);
+    clearInterval(poller);
     for (const timer of this.pending.values()) clearTimeout(timer);
     this.pending.clear();
     for (const connection of this.connections.values()) this.close(connection);
@@ -866,6 +900,83 @@ class PeerWatcher {
       if (wasLive) this.signal({ serverId: connection.peer.id, threadId: null }, 0);
       this.scheduleReconnect(connection);
     });
+  }
+
+  private activeLeases(peerId: string): string[] {
+    const now = Date.now();
+    const leases = this.leases.get(peerId);
+    if (leases === undefined) return [];
+    return [...leases.entries()].filter(([, until]) => until > now).map(([threadId]) => threadId);
+  }
+
+  /** Fallback change detection for a peer whose stream is down. */
+  private async pollChanges(connection: Connection): Promise<void> {
+    if (this.stopped || connection.live || connection.polling) return;
+    const peerId = connection.peer.id;
+    const now = Date.now();
+    if ((this.interest.get(peerId) ?? 0) <= now) {
+      connection.listPrint = null;
+      connection.seqs.clear();
+      return;
+    }
+    const watched = this.activeLeases(peerId).slice(0, POLL_MAX_THREADS);
+    const dueList = now >= connection.nextListAt;
+    const dueThreads = watched.length > 0 && now >= connection.nextThreadsAt;
+    if (!dueList && !dueThreads) return;
+    connection.polling = true;
+    try {
+      if (dueList) {
+        const query = new URLSearchParams({ limit: "80", archived: "false", hasParent: "false" });
+        const rows = asArray(await remoteRequest(connection.peer, "GET", `/api/v1/threads?${query}`), "threads");
+        const next = new Map<string, string>();
+        for (const row of rows) {
+          if (typeof row.id !== "string") continue;
+          next.set(
+            row.id,
+            [row.status, row.updatedAt, row.lastReadAt, row.hasPendingInteraction, row.queuedWork, row.title, row.visibility]
+              .map((value) => JSON.stringify(value ?? null))
+              .join("|"),
+          );
+        }
+        const previous = connection.listPrint;
+        connection.listPrint = next;
+        if (previous !== null) {
+          const changed = [...next.entries()]
+            .filter(([id, print]) => previous.get(id) !== print)
+            .map(([id]) => id);
+          const removed = [...previous.keys()].some((id) => !next.has(id));
+          if (changed.length > 0 || removed) this.signal({ serverId: peerId, threadId: null });
+          for (const id of changed.slice(0, 20)) this.signal({ serverId: peerId, threadId: id });
+        }
+        connection.nextListAt = Date.now() + (watched.length > 0 ? POLL_LIST_WATCHING_MS : POLL_LIST_MS);
+      }
+      if (dueThreads) {
+        for (const threadId of watched) {
+          const query = new URLSearchParams({ segmentLimit: "1", deferContent: "true" });
+          const timeline = await remoteRequest(
+            connection.peer,
+            "GET",
+            `/api/v1/threads/${encodeURIComponent(threadId)}/timeline?${query}`,
+          );
+          const maxSeq =
+            timeline !== null && typeof timeline === "object" ? (timeline as { maxSeq?: unknown }).maxSeq : undefined;
+          if (typeof maxSeq !== "number") continue;
+          const previous = connection.seqs.get(threadId);
+          connection.seqs.set(threadId, maxSeq);
+          if (previous !== undefined && previous !== maxSeq) this.signal({ serverId: peerId, threadId });
+        }
+        for (const threadId of connection.seqs.keys()) {
+          if (!watched.includes(threadId)) connection.seqs.delete(threadId);
+        }
+        connection.nextThreadsAt = Date.now() + POLL_THREAD_MS;
+      }
+    } catch {
+      const retry = Date.now() + POLL_ERROR_BACKOFF_MS;
+      connection.nextListAt = retry;
+      connection.nextThreadsAt = retry;
+    } finally {
+      connection.polling = false;
+    }
   }
 
   private scheduleReconnect(connection: Connection): void {
