@@ -32,6 +32,16 @@ unique part of either. Every command takes `--json`. `--file` paths are read
 on the machine running this bb server and uploaded to the thread's project
 on the other server.
 
+## Peers threads here
+
+A local thread whose agent (provider) is `peers` is an ordinary thread here
+whose agent runs on the peer server, in the peer's project and workspace.
+Read and message it with `bb thread ...` like any other thread. Its model id
+is `<server-id>|<agent>|<model>`; `bb provider models peers` lists them. To
+start one: `bb thread spawn --project <local-project-id> --provider peers
+--model '<server-id>|<agent>|<model>' --prompt-file <brief>`; the peer must
+have a project with the same git remote or name.
+
 ## Handing work to the other server
 
 1. `bb peers projects <server>` to find the project that maps to the folder

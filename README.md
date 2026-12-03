@@ -1,19 +1,24 @@
 # bb-plugin-peers
 
-See and drive the threads of your other [bb](https://github.com/get-bb/bb)
-servers — for example the bb on your Mac and the one on your Windows PC — from
-either one, without switching servers.
+Work in the threads of your other [bb](https://github.com/get-bb/bb) servers —
+for example the bb on your Mac and the one on your Windows PC — from either
+one, as ordinary threads, while the agent keeps running on the other
+computer.
 
-- **Peers** page: its sidebar lists every peer server's threads, newest
-  first, with bb's status dots, updated live.
-- Open a thread to read the conversation — messages, commands with their
-  output, file changes as diffs, tool calls, and finished turns that expand
-  into their steps — and to keep working in it: send follow-ups with files
-  and a model choice, approve or deny its requests, answer its questions,
-  stop it. Opening a thread marks it read on its server. **Open on …** jumps
-  to the full thread there.
-- **+** next to a server starts a new thread there: project, machine,
-  checkout or new worktree, agent, model, reasoning, permissions, files.
+- **Peers agent**: pick **Peers** as the agent in the normal new-thread
+  composer and a model such as *MacBook Pro · Claude Code · Sonnet*. The
+  thread is an ordinary thread here — sidebar, timeline, approvals, questions,
+  stop — but the agent, its files and its workspace are on the other computer.
+- **Open a peer's thread here**: the **Peers** panel lists every peer
+  server's threads with bb's status dots. Click one and it opens as an
+  ordinary thread here (created on first open), with its history, and you
+  keep talking to it. Anything typed on the other computer shows up here too.
+- Every Peers thread shows which computer it runs on, on its row in the
+  thread list and above its composer.
+- The Peers view (eye icon on a row) reads a peer thread without opening it
+  here; **+** next to a server starts a new thread there with the project,
+  machine, checkout or worktree, agent, model, reasoning and permissions you
+  pick.
 - `bb peers` for agents and terminals (see below).
 
 ## Setup
@@ -59,22 +64,31 @@ unique part of either. Every command takes `--json`. The bundled
 
 bb's machine installer stores the joined server's address and this machine's
 credential in `~/.bb-machines/<server-host>/` (`config.json`, `auth.json`).
-The plugin's server code reads them there and calls the other server's HTTP
-API (threads, timeline, send, stop, read, interactions, projects, hosts,
-execution options, attachments). A background service keeps one WebSocket
-change stream per peer open and tells the page when something changed; when
-a stream is down the page polls instead. Credentials stay in the bb server
-process; RPC results never include them. The `Joined servers folder` setting
-(or `BB_PEERS_DIR`) points at a different folder.
+The plugin reads them there and calls the other server's HTTP API. Credentials
+stay in this machine's bb processes; RPC results and thread data never
+include them. The `Joined servers folder` setting (or `BB_PEERS_DIR`) points
+at a different folder.
+
+The Peers agent is a bb provider whose bridge runs in this machine's host
+daemon. Starting a Peers thread starts one on the peer, in the project with
+the same git remote (or name); each message is sent there, and the bridge
+follows that thread's events and replays them here as the thread's own turns,
+items and requests. Approvals and questions the peer's agent raises appear
+here and your answer goes back. Opening a peer thread here binds a new local
+thread to it and replays its history first. The peer's agent works in the
+peer's workspace; the local thread's environment is only a placeholder bb
+requires.
 
 ## Limits
 
-- Remote threads live on the Peers page, not in bb's own thread list, and
-  open in the Peers view rather than bb's native thread view. That view
-  covers messages, commands, diffs, tools, approvals and questions; plugin
-  specific requests and some rich rows link to the thread on its server.
 - The other computer must be on and reachable (bb connect or a private
   route).
+- A Peers thread follows its peer thread while bb keeps its session open.
+  After bb releases an idle session, activity on the other computer shows up
+  when the thread is next used here.
+- The local project must match one on the peer (same git remote or name).
+- Peer threads appear in bb's own thread list once opened here; the Peers
+  panel lists all of them.
 - The plugin uses the credential bb gives an enrolled machine, which today may
   read and drive threads. If bb narrows machine credentials
   ([get-bb/bb#6374](https://github.com/get-bb/bb/issues/6374)) parts of the

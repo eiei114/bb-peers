@@ -167,7 +167,25 @@ const executionChoice = {
 const serverRef = z.object({ serverId: z.string().min(1) });
 const threadRef = serverRef.extend({ threadId: z.string().min(1) });
 
+/** Where a local Peers-provider thread runs. */
+export const threadTargetSchema = z.object({
+  serverId: z.string(),
+  serverLabel: z.string(),
+  providerId: z.string().nullable(),
+  providerName: z.string().nullable(),
+  model: z.string().nullable(),
+});
+export type ThreadTarget = z.infer<typeof threadTargetSchema>;
+
 export const rpcContract = defineRpcContract({
+  thread_mirror: {
+    input: threadRef,
+    output: z.object({ threadId: z.string(), created: z.boolean() }),
+  },
+  thread_targets: {
+    input: z.object({ threadIds: z.array(z.string()).max(500) }),
+    output: z.object({ targets: z.record(z.string(), threadTargetSchema.nullable()) }),
+  },
   servers_list: {
     input: z.null(),
     output: z.object({ servers: z.array(peerServerSchema) }),

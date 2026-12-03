@@ -22,9 +22,11 @@
   },
   "include": [
     "server.ts",
+    "host.ts",
     "app.tsx",
     "contract.ts",
     "remote.ts",
+    "bridge",
     "components",
     "lib",
     "hooks"

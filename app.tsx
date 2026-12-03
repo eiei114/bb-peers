@@ -1,14 +1,17 @@
 // Peers — frontend. A nav panel whose sidebar lists every peer server's
 // threads, and pages that show one remote thread (with approvals, questions,
 // files and model choice) or start a new one.
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import {
   definePluginApp,
+  experimental_THREAD_CONTEXT_SEGMENT_GROUPS as CONTEXT_GROUPS,
   experimental_ThreadStatusGlyph as ThreadStatusGlyph,
+  experimental_useThread as useThread,
   useBbNavigate,
   useRpc,
 } from "@get-bb/plugin-sdk/app";
-import type { PeerServer, RemoteThread, rpcContract } from "./contract";
+import { PEERS_PROVIDER_ID } from "./bridge/target";
+import type { PeerServer, RemoteThread, ThreadTarget, rpcContract } from "./contract";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
@@ -70,18 +73,33 @@ function usePeerThreads() {
   return { state, error, reload };
 }
 
-function ThreadRow({ thread, selected, onOpen }: { thread: RemoteThread; selected: boolean; onOpen: () => void }) {
+function ThreadRow({
+  thread,
+  selected,
+  busy,
+  onOpen,
+  onView,
+}: {
+  thread: RemoteThread;
+  selected: boolean;
+  busy: boolean;
+  onOpen: () => void;
+  onView: () => void;
+}) {
   const detail = [thread.projectName, thread.machineName].filter(Boolean).join(" · ");
   return (
-    <li>
+    <li className="group relative">
       <button
         type="button"
         onClick={onOpen}
+        disabled={busy}
         aria-current={selected ? "page" : undefined}
-        title={detail === "" ? thread.title : `${thread.title}\n${detail}`}
+        title={detail === "" ? thread.title : `${thread.title}
+${detail}`}
         className={cn(
-          "group flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm",
+          "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm",
           selected ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
+          busy && "opacity-60",
         )}
       >
         <span className="flex size-4 shrink-0 items-center justify-center">
@@ -98,17 +116,44 @@ function ThreadRow({ thread, selected, onOpen }: { thread: RemoteThread; selecte
           </span>
           {detail === "" ? null : <span className="block truncate text-xs text-muted-foreground">{detail}</span>}
         </span>
-        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{relativeTime(thread.updatedAt)}</span>
+        <span className="shrink-0 text-xs tabular-nums text-muted-foreground group-hover:invisible">
+          {busy ? "Opening…" : relativeTime(thread.updatedAt)}
+        </span>
       </button>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="absolute right-1 top-1/2 hidden size-6 -translate-y-1/2 text-muted-foreground group-hover:flex"
+        aria-label="View in Peers"
+        onClick={onView}
+      >
+        <Icon name="Eye" className="size-3.5" />
+      </Button>
     </li>
   );
 }
 
 function PeersSidebar({ subPath }: { subPath: string }) {
   const nav = useBbNavigate();
+  const rpc = useRpc<typeof rpcContract>();
   const route = parseRoute(subPath);
   const { state, error, reload } = usePeerThreads();
+  const [opening, setOpening] = useState<string | null>(null);
   const open = (next: Route) => nav.toPluginPanel(PANEL_PATH, { subPath: routePath(next) });
+  // A peer thread opens as an ordinary thread here (created on first open);
+  // the agent keeps running on the peer. Without a matching project here it
+  // opens in the Peers view instead.
+  const openThread = async (serverId: string, threadId: string) => {
+    setOpening(threadId);
+    try {
+      const { threadId: localThreadId } = await rpc.call("thread_mirror", { serverId, threadId });
+      nav.toThread(localThreadId);
+    } catch {
+      open({ kind: "thread", serverId, threadId });
+    } finally {
+      setOpening(null);
+    }
+  };
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center justify-between px-3 pb-1 pt-3">
@@ -171,8 +216,10 @@ function PeersSidebar({ subPath }: { subPath: string }) {
                     <ThreadRow
                       key={thread.id}
                       thread={thread}
+                      busy={opening === thread.id}
                       selected={route.kind === "thread" && route.serverId === server.id && route.threadId === thread.id}
-                      onOpen={() => open({ kind: "thread", serverId: server.id, threadId: thread.id })}
+                      onOpen={() => void openThread(server.id, thread.id)}
+                      onView={() => open({ kind: "thread", serverId: server.id, threadId: thread.id })}
                     />
                   ))}
                 </ul>
@@ -209,8 +256,9 @@ function HomePage() {
       <div className="mx-auto box-border flex w-full max-w-2xl flex-col gap-4 px-4 py-6 text-sm">
         <h1 className="text-base font-medium">Peers</h1>
         <p className="text-muted-foreground">
-          Threads of other bb servers this machine has joined. Pick one in the sidebar to read it, answer its
-          approvals and questions, and send follow-ups, or use + to start a thread there.
+          Threads of other bb servers this machine has joined. Click one in the sidebar to open it here as an
+          ordinary thread; it keeps running on the other computer. To start a new one, pick the Peers agent in
+          the normal composer, or use + next to a server.
         </p>
         {error === null ? null : <Notice tone="error">{error}</Notice>}
         {servers === null ? null : servers.length === 0 ? (
@@ -258,6 +306,60 @@ function PeersPage({ subPath }: { subPath: string }) {
   return <HomePage />;
 }
 
+// ---- Where a local Peers thread runs ------------------------------------------
+
+// Threads on the Peers provider are ordinary threads here; their model names
+// the peer server they run on. One cache serves every row and composer.
+const targetCache = new Map<string, ThreadTarget>();
+const targetLoading = new Set<string>();
+const targetListeners = new Set<() => void>();
+
+function useThreadTargets(threadIds: readonly string[]): ReadonlyMap<string, ThreadTarget> {
+  const rpc = useRpc<typeof rpcContract>();
+  const [version, bump] = useReducer((count: number) => count + 1, 0);
+  useEffect(() => {
+    targetListeners.add(bump);
+    return () => {
+      targetListeners.delete(bump);
+    };
+  }, []);
+  const key = threadIds.join(",");
+  useEffect(() => {
+    const missing = key === "" ? [] : key.split(",").filter((id) => !targetCache.has(id) && !targetLoading.has(id));
+    if (missing.length === 0) return;
+    for (const id of missing) targetLoading.add(id);
+    rpc
+      .call("thread_targets", { threadIds: missing })
+      .then(({ targets }) => {
+        for (const id of missing) {
+          const target = targets[id];
+          if (target !== null && target !== undefined) targetCache.set(id, target);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        for (const id of missing) targetLoading.delete(id);
+        for (const listener of targetListeners) listener();
+      });
+  }, [key, rpc]);
+  // A fresh map per change, so consumers that compare by identity re-render.
+  return useMemo(() => new Map(targetCache), [version, key]);
+}
+
+function targetText(target: ThreadTarget | undefined): string {
+  if (target === undefined) return "Peer";
+  return [target.serverLabel, target.providerName ?? target.providerId].filter(Boolean).join(" · ");
+}
+
+function MachineLabel({ text, title }: { text: string; title?: string }) {
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground" title={title ?? text}>
+      <Icon name="Monitor" className="size-3 shrink-0" />
+      <span className="truncate">{text}</span>
+    </span>
+  );
+}
+
 export default definePluginApp((app) => {
   app.slots.navPanel({
     id: "peers",
@@ -266,5 +368,40 @@ export default definePluginApp((app) => {
     path: PANEL_PATH,
     component: PeersPage,
     experimental_sidebar: PeersSidebar,
+  });
+
+  // The machine a Peers thread runs on, on its row in the thread list.
+  app.slots.experimental_threadRowMetadata<ReadonlyMap<string, ThreadTarget>>({
+    id: "peer-machine",
+    order: 0,
+    useData: ({ threads }) => {
+      const ids = useMemo(
+        () => threads.filter((thread) => thread.providerId === PEERS_PROVIDER_ID).map((thread) => thread.id),
+        [threads],
+      );
+      return useThreadTargets(ids);
+    },
+    component: ({ thread, data }) => {
+      if (thread.providerId !== PEERS_PROVIDER_ID) return null;
+      const target = data.get(thread.id);
+      return <MachineLabel text={target?.serverLabel ?? "Peer"} title={`Runs on ${targetText(target)}`} />;
+    },
+  });
+
+  // ... and above its composer.
+  app.slots.experimental_threadContextSegment({
+    id: "peer-machine",
+    title: "Peer machine",
+    group: CONTEXT_GROUPS.thread,
+    order: 0,
+    useVisible: ({ threadId }) => {
+      const state = useThread(threadId);
+      return state.status === "ready" && state.thread.providerId === PEERS_PROVIDER_ID;
+    },
+    summary: ({ threadId }) => {
+      const targets = useThreadTargets([threadId]);
+      const text = targetText(targets.get(threadId));
+      return <MachineLabel text={text} title={`Runs on ${text}`} />;
+    },
   });
 });

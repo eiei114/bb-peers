@@ -4,12 +4,21 @@ import { readFile, stat } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { PEERS_CHANGED, rpcContract } from "./contract";
-import type { AttachmentUpload, PeerServer, PeersChange, RemoteThread, Resolution, TimelineRow } from "./contract";
+import type {
+  AttachmentUpload,
+  PeerServer,
+  PeersChange,
+  RemoteThread,
+  Resolution,
+  ThreadTarget,
+  TimelineRow,
+} from "./contract";
 import {
   DirectoryCache,
   RemoteError,
   asArray,
   discoverPeers,
+  hostOf,
   machinesDir,
   olderCursorOf,
   remoteRequest,
@@ -27,6 +36,14 @@ import {
   webSocketUrl,
   type PeerCredential,
 } from "./remote";
+import {
+  AUTO_MODEL_ID,
+  PEERS_PROVIDER_ID,
+  attachMessage,
+  decodeTarget,
+  encodeTarget,
+  matchProject,
+} from "./bridge/target";
 
 export { rpcContract };
 
@@ -82,6 +99,70 @@ export default async function plugin(bb: BbPluginApi) {
   const { machinesDir: dirSetting } = await settings.get();
   const dir = machinesDir(typeof dirSetting === "string" ? dirSetting : "");
   const directory = new DirectoryCache();
+
+  // ---- The Peers provider ----------------------------------------------------
+  // Threads on the "Peers" provider are ordinary threads here whose agent runs
+  // on a peer server (bridge/peers-bridge.ts). The bridge matches the local
+  // project to the peer's by git remote or name, so it needs both here.
+  const localProjects = new Map<string, { name: string; gitRemoteUrl: string | null }>();
+  let projectsLoading: Promise<void> | null = null;
+  function refreshLocalProjects(): Promise<void> {
+    projectsLoading ??= (async () => {
+      try {
+        const list = (await bb.sdk.projects.list()) as unknown as { id: string; name: string; gitRemoteUrl?: string | null }[];
+        for (const project of list) {
+          localProjects.set(project.id, { name: project.name, gitRemoteUrl: project.gitRemoteUrl ?? null });
+        }
+      } catch (cause) {
+        bb.log.warn(`Peers could not list this server's projects: ${errorText(cause)}`);
+      } finally {
+        projectsLoading = null;
+      }
+    })();
+    return projectsLoading;
+  }
+  void refreshLocalProjects();
+
+  bb.providers.register({
+    id: PEERS_PROVIDER_ID,
+    displayName: "Peers",
+    icon: "Server",
+    maintenance: { health: true, usage: false, installation: false },
+    capabilities: {
+      supportsServiceTier: false,
+      supportsNativeUserQuestion: true,
+      fork: "none",
+      supportsManualCompaction: false,
+      supportsThreadArchive: false,
+      supportsThreadRename: false,
+      permissionModes: ["accept-edits", "auto", "full"],
+      reasoningLevels: ["none", "low", "medium", "high", "xhigh", "max"],
+    },
+    composerActions: [],
+    models: {
+      fallback: [
+        {
+          id: AUTO_MODEL_ID,
+          displayName: "Peer default",
+          description: "The first joined server's default agent and model.",
+          supportedReasoningEfforts: [{ reasoningEffort: "medium", description: "Medium" }],
+          defaultReasoningEffort: "medium",
+          isDefault: true,
+        },
+      ],
+      scope: "host",
+    },
+    deriveProviderOptions(context) {
+      const project = localProjects.get(context.projectId);
+      if (project === undefined) void refreshLocalProjects();
+      const dirValue = context.settings.machinesDir;
+      return {
+        ...(project === undefined ? {} : { projectName: project.name }),
+        ...(project?.gitRemoteUrl ? { projectGitRemote: project.gitRemoteUrl } : {}),
+        ...(typeof dirValue === "string" && dirValue.trim() !== "" ? { machinesDir: dirValue.trim() } : {}),
+      };
+    },
+  });
   const watcher = new PeerWatcher((change) => bb.realtime.publish(PEERS_CHANGED, change));
 
   async function peers(): Promise<PeerCredential[]> {
@@ -411,6 +492,20 @@ export default async function plugin(bb: BbPluginApi) {
       await resolveInteraction(await findPeer(serverId), threadId, interactionId, resolution);
       return { ok: true };
     },
+    thread_mirror: async ({ serverId, threadId }) => mirrorThread(await findPeer(serverId), threadId),
+    thread_targets: async ({ threadIds }) => {
+      const targets: Record<string, ThreadTarget | null> = {};
+      await Promise.all(
+        threadIds.map(async (threadId) => {
+          try {
+            targets[threadId] = await targetOf(threadId);
+          } catch {
+            targets[threadId] = null;
+          }
+        }),
+      );
+      return { targets };
+    },
     projects_list: async ({ serverId }) => ({
       projects: toProjects(await directory.get(await findPeer(serverId), true)),
     }),
@@ -419,6 +514,139 @@ export default async function plugin(bb: BbPluginApi) {
       threadId: await spawn(await findPeer(serverId), args),
     }),
   });
+
+  // ---- Where local Peers threads run (sidebar badge, composer segment) -----
+  const providerNames = new Map<string, { at: number; names: Map<string, string> }>();
+  async function providerNameOf(peer: PeerCredential, providerId: string): Promise<string | null> {
+    const cached = providerNames.get(peer.id);
+    if (cached !== undefined && Date.now() - cached.at < 10 * 60_000) return cached.names.get(providerId) ?? null;
+    try {
+      const options = await executionOptions(peer, {});
+      const names = new Map(options.providers.map((provider) => [provider.id, provider.displayName]));
+      providerNames.set(peer.id, { at: Date.now(), names });
+      return names.get(providerId) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function targetOf(threadId: string): Promise<ThreadTarget | null> {
+    const options = (await bb.sdk.threads.defaultExecutionOptions({ threadId })) as { model?: unknown } | null;
+    const model = typeof options?.model === "string" ? options.model : null;
+    const target = decodeTarget(model);
+    const all = await peers();
+    const peer =
+      target !== null ? all.find((candidate) => candidate.id === target.serverId) : model === AUTO_MODEL_ID ? all[0] : undefined;
+    if (peer === undefined) {
+      return target === null
+        ? null
+        : { serverId: target.serverId, serverLabel: target.serverId, providerId: target.providerId, providerName: null, model: target.model };
+    }
+    const label = (await directoryOf(peer))?.label ?? hostOf(peer.url);
+    return {
+      serverId: peer.id,
+      serverLabel: label,
+      providerId: target?.providerId ?? null,
+      providerName: target === null ? null : await providerNameOf(peer, target.providerId),
+      model: target?.model ?? null,
+    };
+  }
+
+  // ---- Continuing a peer thread as an ordinary thread here --------------------
+  async function localHostId(): Promise<string | null> {
+    try {
+      const hosts = asArray(await bb.sdk.hosts.list(), "hosts");
+      const main = hosts.find((host) => host.route === null || host.route === undefined) ?? hosts[0];
+      return typeof main?.id === "string" ? main.id : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The model the peer thread last ran with, else its agent's default there. */
+  async function peerModelOf(peer: PeerCredential, threadId: string, providerId: string, projectId: string) {
+    try {
+      const timeline = await remoteRequest(peer, "GET", `${threadPath(threadId, "/timeline")}?segmentLimit=1&deferContent=true`);
+      let end =
+        timeline !== null && typeof timeline === "object" && typeof (timeline as { maxSeq?: unknown }).maxSeq === "number"
+          ? (timeline as { maxSeq: number }).maxSeq
+          : 0;
+      for (let page = 0; page < 5 && end > 0; page += 1) {
+        const after = Math.max(0, end - 100);
+        const events = asArray(await remoteRequest(peer, "GET", `${threadPath(threadId, "/events")}?afterSeq=${after}&limit=100`));
+        for (const event of events.reverse()) {
+          if (event.type !== "client/turn/requested") continue;
+          const data = event.data as { execution?: { model?: unknown } } | undefined;
+          if (typeof data?.execution?.model === "string" && data.execution.model !== "") return data.execution.model;
+        }
+        end = after;
+      }
+    } catch {
+      // fall back to the agent's default
+    }
+    try {
+      const options = await executionOptions(peer, { projectId, providerId });
+      return (options.models.find((model) => model.isDefault) ?? options.models[0])?.id ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function mirrorThread(peer: PeerCredential, remoteThreadId: string) {
+    const key = `mirror:${peer.id}:${remoteThreadId}`;
+    const known = await bb.storage.kv.get<string>(key);
+    if (typeof known === "string") {
+      try {
+        const thread = (await bb.sdk.threads.get({ threadId: known })) as {
+          deletedAt?: number | null;
+          archivedAt?: number | null;
+        };
+        if (!thread.deletedAt && !thread.archivedAt) return { threadId: known, created: false };
+      } catch {
+        // the local thread is gone; open a new one
+      }
+    }
+    const remote = await fetchThread(peer, remoteThreadId);
+    const remoteProjectId = typeof remote.projectId === "string" ? remote.projectId : null;
+    const providerId = typeof remote.providerId === "string" ? remote.providerId : null;
+    if (remoteProjectId === null || providerId === null) throw new Error("That thread has no project or agent to continue with");
+    const remoteProject = asArray(await remoteRequest(peer, "GET", "/api/v1/projects"), "projects").find(
+      (project) => project.id === remoteProjectId,
+    );
+    const projectName = typeof remoteProject?.name === "string" ? remoteProject.name : remoteProjectId;
+    await refreshLocalProjects();
+    const local = matchProject(
+      [...localProjects].map(([id, project]) => ({ id, ...project })),
+      {
+        name: projectName,
+        gitRemoteUrl: typeof remoteProject?.gitRemoteUrl === "string" ? remoteProject.gitRemoteUrl : null,
+      },
+    );
+    if (local === undefined) {
+      throw new Error(`No project here matches "${projectName}". Add the same repository as a project on this bb first.`);
+    }
+    const model = await peerModelOf(peer, remoteThreadId, providerId, remoteProjectId);
+    if (model === null) throw new Error("Could not tell which model that thread runs on");
+    // The agent, its files and its workspace stay on the peer. bb still gives
+    // every thread an environment, so this one gets the project's existing
+    // checkout here (no new worktree), which the thread never touches.
+    const hostId = await localHostId();
+    const title = [remote.title, remote.titleFallback].find((value) => typeof value === "string" && value !== "");
+    const created = await bb.sdk.threads.spawn({
+      projectId: local.id,
+      environment:
+        hostId === null
+          ? { type: "project-default" }
+          : { type: "host", hostId, workspace: { type: "unmanaged", path: null } },
+      providerId: PEERS_PROVIDER_ID,
+      model: encodeTarget({ serverId: peer.id, providerId, model }),
+      ...(typeof title === "string" ? { title } : {}),
+      input: [{ type: "text", text: attachMessage(peer.id, remoteThreadId), mentions: [], visibility: "agent-only" }],
+    } as unknown as Parameters<typeof bb.sdk.threads.spawn>[0]);
+    const threadId = spawnedThreadId(created);
+    await bb.storage.kv.set(key, threadId);
+    return { threadId, created: true };
+  }
 
   bb.background.service("peer-watch", {
     start: (signal) => watcher.run(signal, peers),

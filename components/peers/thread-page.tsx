@@ -2,7 +2,11 @@
 // composer that sends follow-ups (with files and a model choice) to it.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ClipboardEvent, FormEvent, KeyboardEvent } from "react";
-import { experimental_ThreadStatusGlyph as ThreadStatusGlyph, useRpc } from "@get-bb/plugin-sdk/app";
+import {
+  experimental_ThreadStatusGlyph as ThreadStatusGlyph,
+  useBbNavigate,
+  useRpc,
+} from "@get-bb/plugin-sdk/app";
 import type {
   ExecutionOptions,
   Interaction,
@@ -56,6 +60,8 @@ function mergeRows(older: TimelineRow[], extra: TimelineRow[]): TimelineRow[] {
 
 export function ThreadPage({ serverId, threadId }: { serverId: string; threadId: string }) {
   const rpc = useRpc<typeof rpcContract>();
+  const nav = useBbNavigate();
+  const [opening, setOpening] = useState(false);
   const [view, setView] = useState<ThreadView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [older, setOlder] = useState<TimelineRow[]>([]);
@@ -271,6 +277,20 @@ export function ThreadPage({ serverId, threadId }: { serverId: string; threadId:
     }
   };
 
+  // Continue this thread as an ordinary thread here: the agent keeps running
+  // on the peer; the local thread follows and drives it.
+  const openHere = async () => {
+    setOpening(true);
+    try {
+      const { threadId: localThreadId } = await rpc.call("thread_mirror", { serverId, threadId });
+      nav.toThread(localThreadId);
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setOpening(false);
+    }
+  };
+
   const onScroll = () => {
     const element = scroller.current;
     if (element === null) return;
@@ -314,6 +334,18 @@ export function ThreadPage({ serverId, threadId }: { serverId: string; threadId:
             Stop
           </Button>
         ) : null}
+        {view === null ? null : (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={opening}
+            onClick={() => void openHere()}
+            aria-label="Continue this thread as an ordinary thread here. It keeps running on the other computer."
+          >
+            <Icon name="MessageSquare" className="size-3.5" />
+            <span className="hidden md:inline">{opening ? "Opening…" : "Open as thread"}</span>
+          </Button>
+        )}
         {view === null ? null : (
           <Button variant="ghost" size="sm" asChild>
             <a href={view.webUrl} target="_blank" rel="noreferrer" title={`Open on ${view.server.label}`}>
