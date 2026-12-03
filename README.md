@@ -10,9 +10,21 @@ machine's threads in one list, newest first:
   threads of the other bb servers this computer is connected to.
 
 Each row shows the project, the title, the machine and the agent, plus
-"needs input", "working" or how long ago it last answered. Working threads
-come first; the rest are ordered by when they last answered or needed you, so
-reading a thread does not move it.
+"needs input", "working" or how long ago it last answered.
+
+The list has four parts, top to bottom:
+
+- **The threads that want you**: finished, needing input or failed, ordered
+  by when they last answered or needed you (reading one does not move it).
+- **Working**: threads whose agent is running. When the run ends the thread
+  goes back to the top.
+- **Snoozed** (folded): hover a row → the clock → 1 hour, tomorrow 9:00 or
+  next Monday 9:00. The thread comes back to the top at that time.
+- **Settled** (folded): hover a row → the check mark. Settling is bb's
+  archive, done on the computer the thread lives on, so every computer sees
+  it settled. Hover a settled row → the arrow to bring it back.
+
+Threads that need input or are working cannot be settled or snoozed.
 
 Click a peer's thread to open it here as an ordinary thread (Peers creates it
 on first open; the agent keeps running on the other computer). A thread that

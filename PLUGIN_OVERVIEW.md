@@ -7,8 +7,10 @@ machine and agent) and every machine's threads in one list, newest first.
   bb servers it is connected to, in one list.
 - Each row shows the project, the title, the machine and the agent, and
   whether the thread needs input, is working, or how long ago it answered.
-- Working threads first, then by when each thread last answered or needed
-  you; reading a thread does not move it.
+- The threads that want you at the top, newest first; working threads
+  below, coming back to the top when they finish.
+- Hover a row to settle it (bb's archive, on the computer it lives on) or
+  snooze it until later; settled and snoozed threads fold away at the bottom.
 - Click a peer's thread to open it here as an ordinary thread.
 
 ## How it works
@@ -16,7 +18,9 @@ machine and agent) and every machine's threads in one list, newest first.
 The list reads this computer's threads from bb's own sidebar data. When the
 Peers plugin is installed, it asks Peers for the other servers' threads every
 few seconds and when the window regains focus. No credentials pass through
-this plugin.
+this plugin. A snooze archives the thread and this plugin's backend
+unarchives it at the chosen time, so the computer that snoozed it has to be
+on then.
 
 ## Limits
 
