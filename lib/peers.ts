@@ -11,6 +11,8 @@ export const PEERS_PROVIDER_ID = "peers";
 export const PERSONAL_PROJECT_ID = "proj_personal";
 
 const POLL_MS = 10_000;
+/** Archived (settled) threads change less often; read them every few polls. */
+const ARCHIVED_EVERY = 3;
 
 const serverSchema = z.looseObject({
   id: z.string(),
@@ -30,6 +32,8 @@ const threadSchema = z.looseObject({
   providerId: z.string().nullable(),
   machineName: z.string().nullable(),
   parentThreadId: z.string().nullable(),
+  /** Missing from older Peers versions. */
+  archivedAt: z.number().nullable().optional(),
 });
 
 const targetSchema = z.looseObject({
@@ -46,6 +50,8 @@ export type PeerTarget = z.infer<typeof targetSchema>;
 export interface ServerThreads {
   server: PeerServer;
   threads: PeerThread[];
+  /** Its archived (settled) threads, newest first. */
+  archived: PeerThread[];
   error: string | null;
 }
 
@@ -59,57 +65,92 @@ function errorText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
+const listSchema = z.object({ threads: z.array(threadSchema) });
+
 /**
  * Every peer server with its threads, read every few seconds and when the
  * window regains focus. Null until the first read; an empty list when Peers
- * is not installed or has no peers.
+ * is not installed or has no peers. `refresh()` reads everything now,
+ * archived threads included.
  */
-export function usePeerThreads(): ServerThreads[] | null {
+export function usePeerThreads(): { state: ServerThreads[] | null; refresh: () => void } {
   const sdk = useSdk();
   const [state, setState] = useState<ServerThreads[] | null>(null);
   const running = useRef(false);
-  const load = useCallback(async () => {
-    if (running.current) return;
-    running.current = true;
-    try {
-      const { servers } = await callPeers(sdk, "servers_list", null, z.object({ servers: z.array(serverSchema) }));
-      const next = await Promise.all(
-        servers.map(async (server): Promise<ServerThreads> => {
-          if (!server.ok) return { server, threads: [], error: server.error };
-          try {
-            const { threads } = await callPeers(
-              sdk,
-              "threads_list",
-              { serverId: server.id },
-              z.object({ threads: z.array(threadSchema) }),
-            );
-            return { server, threads, error: null };
-          } catch (cause) {
-            return { server, threads: [], error: errorText(cause) };
-          }
-        }),
-      );
-      setState(next);
-    } catch {
-      // Peers is not installed, or not ready: list this computer only.
-      setState([]);
-    } finally {
-      running.current = false;
-    }
-  }, [sdk]);
+  const again = useRef(false);
+  const round = useRef(0);
+  const archivedCache = useRef(new Map<string, PeerThread[]>());
+  const load = useCallback(
+    async (withArchived: boolean) => {
+      if (running.current) {
+        again.current ||= withArchived;
+        return;
+      }
+      running.current = true;
+      const readArchived = withArchived || round.current % ARCHIVED_EVERY === 0;
+      round.current += 1;
+      try {
+        const { servers } = await callPeers(sdk, "servers_list", null, z.object({ servers: z.array(serverSchema) }));
+        const next = await Promise.all(
+          servers.map(async (server): Promise<ServerThreads> => {
+            const cachedArchived = archivedCache.current.get(server.id) ?? [];
+            if (!server.ok) return { server, threads: [], archived: cachedArchived, error: server.error };
+            try {
+              const [active, archived] = await Promise.all([
+                callPeers(sdk, "threads_list", { serverId: server.id }, listSchema),
+                readArchived
+                  ? callPeers(sdk, "threads_list", { serverId: server.id, archived: true }, listSchema).catch(() => null)
+                  : Promise.resolve(null),
+              ]);
+              if (archived !== null) archivedCache.current.set(server.id, archived.threads);
+              return {
+                server,
+                threads: active.threads,
+                archived: archived?.threads ?? cachedArchived,
+                error: null,
+              };
+            } catch (cause) {
+              return { server, threads: [], archived: cachedArchived, error: errorText(cause) };
+            }
+          }),
+        );
+        setState(next);
+      } catch {
+        // Peers is not installed, or not ready: list this computer only.
+        setState([]);
+      } finally {
+        running.current = false;
+        if (again.current) {
+          again.current = false;
+          void load(true);
+        }
+      }
+    },
+    [sdk],
+  );
   useEffect(() => {
-    void load();
+    void load(true);
     const timer = setInterval(() => {
-      if (document.visibilityState === "visible") void load();
+      if (document.visibilityState === "visible") void load(false);
     }, POLL_MS);
-    const onFocus = () => void load();
+    const onFocus = () => void load(false);
     window.addEventListener("focus", onFocus);
     return () => {
       clearInterval(timer);
       window.removeEventListener("focus", onFocus);
     };
   }, [load]);
-  return state;
+  const refresh = useCallback(() => void load(true), [load]);
+  return { state, refresh };
+}
+
+/** Archive (settle) or unarchive a thread on another computer. */
+export async function setPeerArchived(
+  sdk: Sdk,
+  peer: { serverId: string; threadId: string },
+  archived: boolean,
+): Promise<void> {
+  await callPeers(sdk, "thread_archive", { ...peer, archived }, z.object({ ok: z.boolean() }));
 }
 
 interface CachedTarget {

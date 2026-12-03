@@ -22,6 +22,7 @@
   },
   "include": [
     "server.ts",
+    "contract.ts",
     "app.tsx",
     "components",
     "lib"
