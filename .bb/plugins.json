@@ -1,0 +1,9 @@
+{
+  "$schema": "https://getbb.app/schemas/plugins.schema.json",
+  "schemaVersion": 1,
+  "name": "peers",
+  "plugins": [
+    { "name": "peers", "source": "./plugins/peers" },
+    { "name": "peers-line", "source": "./plugins/peers-line" }
+  ]
+}
