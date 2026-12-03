@@ -5,6 +5,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { SNOOZES_CHANGED, rpcContract, type Snooze } from "./contract";
+import { languageSetting } from "./lib/language";
 
 const PREFIX = "snooze:";
 const TICK_MS = 30_000;
@@ -16,6 +17,9 @@ function errorText(cause: unknown): string {
 }
 
 export default function plugin(bb: BbPluginApi) {
+  // Settings → Plugins → Peers Line. The app reads it.
+  bb.settings.define({ language: languageSetting });
+
   async function all(): Promise<Snooze[]> {
     const keys = await bb.storage.kv.list(PREFIX);
     const found = await Promise.all(keys.map((key) => bb.storage.kv.get<Snooze>(key)));

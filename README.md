@@ -54,6 +54,13 @@ Peers is optional. Without it, the list shows this computer's threads in the
 same layout. With it, the other machines' threads are read every few seconds
 and when the window regains focus.
 
+## Language
+
+The list is in English, Japanese, Simplified Chinese, Traditional Chinese,
+Korean, Spanish, French or German. By default it follows your system's
+language and uses English when that is none of these. To pick one: Settings →
+Plugins → Peers Line → Language.
+
 ## Development
 
 ```sh

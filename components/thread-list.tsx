@@ -32,6 +32,8 @@ import {
   type PeerThread,
 } from "@/lib/peers";
 import { SNOOZES_CHANGED } from "@/lib/signal";
+import { LABELS, fill, language, relativeIn, useLanguage } from "@/lib/i18n";
+import type { Messages } from "@/lib/messages/en";
 import { cn } from "@/lib/utils";
 
 const ROW_HEIGHT = 70;
@@ -96,105 +98,25 @@ const WORKING: ReadonlySet<string> = new Set([
 
 const BUSY: ReadonlySet<string> = new Set(["starting", "active", "stopping"]);
 
-const japanese = typeof navigator !== "undefined" && navigator.language.toLowerCase().startsWith("ja");
-
-const LABELS = japanese
-  ? {
-      input: "入力待ち",
-      working: "作業中",
-      waiting: "待機中",
-      failed: "失敗",
-      done: "完了",
-      woke: "スヌーズ明け",
-      dismissWoke: "スヌーズ明けの表示を消す",
-      now: "今",
-      empty: "スレッドはありません",
-      opening: "開いています…",
-      personal: "個人",
-      openFailed: "このスレッドを開けませんでした",
-      work: "作業中",
-      snoozed: "スヌーズ中",
-      settled: "対応済み",
-      settle: "対応済みにする",
-      settleThread: "スレッドを対応済みにする",
-      unsettle: "未対応に戻す",
-      unsettleThread: "スレッドを未対応に戻す",
-      wake: "起こす",
-      wakeThread: "スレッドを今すぐ起こす",
-      snooze: "スヌーズ",
-      snoozeThread: "スレッドをスヌーズ",
-      thisMorning: "今日の午前",
-      thisAfternoon: "今日の午後",
-      thisEvening: "今日の夕方",
-      tomorrow: "明日",
-      nextWeek: "来週",
-      indefinitely: "無期限",
-      custom: "カスタム…",
-      wakesAt: "起きる時刻",
-      noWake: "手動で起こすまで",
-      more: "さらに表示",
-      actionFailed: "スレッドを更新できませんでした",
-    }
-  : {
-      input: "Input",
-      working: "Working",
-      waiting: "Waiting",
-      failed: "Failed",
-      done: "Done",
-      woke: "Woke",
-      dismissWoke: "Dismiss Woke notification",
-      now: "now",
-      empty: "No threads",
-      opening: "Opening…",
-      personal: "Personal",
-      openFailed: "Could not open this thread",
-      work: "Working",
-      snoozed: "Snoozed",
-      settled: "Settled",
-      settle: "Settle",
-      settleThread: "Settle thread",
-      unsettle: "Un-settle",
-      unsettleThread: "Un-settle thread",
-      wake: "Wake",
-      wakeThread: "Wake thread now",
-      snooze: "Snooze",
-      snoozeThread: "Snooze thread",
-      thisMorning: "This morning",
-      thisAfternoon: "This afternoon",
-      thisEvening: "This evening",
-      tomorrow: "Tomorrow",
-      nextWeek: "Next week",
-      indefinitely: "Indefinitely",
-      custom: "Custom…",
-      wakesAt: "Wakes",
-      noWake: "Until woken by hand",
-      more: "Show more",
-      actionFailed: "Could not update this thread",
-    };
-
-const SECTION_LABELS: Record<FoldSection, string> = {
-  work: LABELS.work,
-  snoozed: LABELS.snoozed,
-  settled: LABELS.settled,
-};
+/** A compact age or wait: "5m", "3h", "2d" in the current language. */
+function compact(minutes: number, round: (value: number) => number): string {
+  if (minutes < 60) return fill(LABELS.minutes, { n: minutes });
+  if (minutes < 24 * 60) return fill(LABELS.hours, { n: round(minutes / 60) });
+  return fill(LABELS.days, { n: round(minutes / (24 * 60)) });
+}
 
 function shortTime(epochMs: number): string {
   if (epochMs <= 0) return "";
   const minutes = Math.floor((Date.now() - epochMs) / 60_000);
-  if (minutes < 1) return LABELS.now;
-  if (minutes < 60) return japanese ? `${minutes}分` : `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return japanese ? `${hours}時間` : `${hours}h`;
-  const days = Math.floor(hours / 24);
-  return japanese ? `${days}日` : `${days}d`;
+  return minutes < 1 ? LABELS.now : compact(minutes, Math.floor);
 }
 
 function clockText(date: Date): string {
-  return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return date.toLocaleTimeString(language(), { hour: "numeric", minute: "2-digit" });
 }
 
 function weekdayText(date: Date): string {
-  return date.toLocaleDateString(undefined, { weekday: "short" });
+  return date.toLocaleDateString(language(), { weekday: "short" });
 }
 
 /** When a snoozed thread comes back: "14:30", "Tomorrow 9:00", "Mon 9:00", "12/8 9:00". */
@@ -208,34 +130,21 @@ function wakeText(until: number): string {
   tomorrow.setDate(now.getDate() + 1);
   if (date.toDateString() === tomorrow.toDateString()) return `${LABELS.tomorrow} ${time}`;
   if (until - now.getTime() < 6 * 24 * 60 * 60_000) return `${weekdayText(date)} ${time}`;
-  return `${date.toLocaleDateString(undefined, { month: "numeric", day: "numeric" })} ${time}`;
+  return `${date.toLocaleDateString(language(), { month: "numeric", day: "numeric" })} ${time}`;
 }
 
 /** How long until a snoozed thread wakes: "45m", "3h", "2d", or "∞". */
 function wakeIn(until: number): string {
   if (until >= INDEFINITE) return "∞";
   if (until <= Date.now()) return LABELS.now;
-  const minutes = Math.max(1, Math.floor(until / 60_000) - Math.floor(Date.now() / 60_000));
-  if (minutes < 60) return japanese ? `${minutes}分` : `${minutes}m`;
-  if (minutes < 24 * 60) {
-    const hours = Math.ceil(minutes / 60);
-    return japanese ? `${hours}時間` : `${hours}h`;
-  }
-  const days = Math.ceil(minutes / (24 * 60));
-  return japanese ? `${days}日` : `${days}d`;
+  return compact(Math.max(1, Math.floor(until / 60_000) - Math.floor(Date.now() / 60_000)), Math.ceil);
 }
 
 /** "In 1 hour", "In 90 minutes", "In 2 days": the largest unit that divides evenly. */
 function durationText(minutes: number): string {
-  if (minutes % (24 * 60) === 0) {
-    const days = minutes / (24 * 60);
-    return japanese ? `${days}日後` : days === 1 ? "In 1 day" : `In ${days} days`;
-  }
-  if (minutes % 60 === 0) {
-    const hours = minutes / 60;
-    return japanese ? `${hours}時間後` : hours === 1 ? "In 1 hour" : `In ${hours} hours`;
-  }
-  return japanese ? `${minutes}分後` : `In ${minutes} minutes`;
+  if (minutes % (24 * 60) === 0) return relativeIn(minutes / (24 * 60), "day");
+  if (minutes % 60 === 0) return relativeIn(minutes / 60, "hour");
+  return relativeIn(minutes, "minute");
 }
 
 type SnoozeChoice =
@@ -327,13 +236,13 @@ function localInputValue(epochMs: number): string {
 
 type StatusKind = "input" | "working" | "waiting" | "failed" | "woke" | "done";
 
-const STATUS: Record<StatusKind, { label: string; glyph: GlyphName; className: string }> = {
-  input: { label: LABELS.input, glyph: "message-circle-question", className: "text-indigo-500" },
-  working: { label: LABELS.working, glyph: "circle-dashed", className: "text-sky-500" },
-  waiting: { label: LABELS.waiting, glyph: "circle-dot-dashed", className: "text-muted-foreground" },
-  failed: { label: LABELS.failed, glyph: "circle-alert", className: "text-red-500" },
-  woke: { label: LABELS.woke, glyph: "alarm-clock", className: "text-amber-500" },
-  done: { label: LABELS.done, glyph: "circle-check", className: "text-emerald-500" },
+const STATUS: Record<StatusKind, { label: keyof Messages; glyph: GlyphName; className: string }> = {
+  input: { label: "input", glyph: "message-circle-question", className: "text-indigo-500" },
+  working: { label: "working", glyph: "circle-dashed", className: "text-sky-500" },
+  waiting: { label: "waiting", glyph: "circle-dot-dashed", className: "text-muted-foreground" },
+  failed: { label: "failed", glyph: "circle-alert", className: "text-red-500" },
+  woke: { label: "woke", glyph: "alarm-clock", className: "text-amber-500" },
+  done: { label: "done", glyph: "circle-check", className: "text-emerald-500" },
 };
 
 /** The status that takes the time's place, most urgent first. */
@@ -452,7 +361,7 @@ function StatusSlot({
     return (
       <span className={cn("inline-flex items-center gap-1 text-xs font-medium", className)}>
         <Glyph name={glyph} className={cn("size-3", status === "working" && "animate-pulse")} />
-        {label}
+        {LABELS[label]}
       </span>
     );
   }
@@ -721,7 +630,7 @@ function SectionHeader({
       aria-expanded={!collapsed}
       className="flex h-full w-full items-center gap-2 rounded-md px-2 text-left text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
     >
-      <span className="min-w-0 truncate">{SECTION_LABELS[section]}</span>
+      <span className="min-w-0 truncate">{LABELS[section]}</span>
       <span aria-hidden className="h-px min-w-2 flex-1" />
       <span className="font-normal tabular-nums">
         {count}
@@ -781,6 +690,7 @@ interface Pending {
 }
 
 export function PeersLineThreadList({ activeThreadId, onNavigate, experimental_scrollElement }: PluginThreadListProps) {
+  const lang = useLanguage();
   const sidebar = useSidebarThreads({ experimental_lifecycles: LIFECYCLES });
   const { state: peers, refresh: refreshPeers } = usePeerThreads();
   const { snoozes, reload: reloadSnoozes } = useSnoozes();
@@ -908,7 +818,7 @@ export function PeersLineThreadList({ activeThreadId, onNavigate, experimental_s
       );
     }
     return out;
-  }, [localThreads, peers, sidebar.projects, targets, snoozes, pending]);
+  }, [localThreads, peers, sidebar.projects, targets, snoozes, pending, lang]);
 
   // A thread opened here from a peer follows the peer's settled state, so
   // bb's own lists agree with it. Each change is made once.
