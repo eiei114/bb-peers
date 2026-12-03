@@ -493,9 +493,9 @@ function ThreadRowView({
       className={cn(
         // The row's link lies underneath; only the buttons here take clicks.
         "pointer-events-none relative flex h-full flex-col justify-center gap-0.5 rounded-md px-2 py-1.5",
-        active ? "bg-accent text-accent-foreground" : "group-hover:bg-accent/60",
+        active ? "bg-accent text-accent-foreground" : "group-hover/peers-line-row:bg-accent/60",
         opening && "opacity-60",
-        quiet && status === "working" && "opacity-70 transition-opacity group-hover:opacity-100",
+        quiet && status === "working" && "opacity-70 transition-opacity group-hover/peers-line-row:opacity-100",
       )}
     >
       <div className="flex h-5 min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
@@ -504,7 +504,7 @@ function ThreadRowView({
             "flex h-4 min-w-5 shrink-0 items-center justify-center rounded px-0.5 text-[9px] font-semibold leading-none transition",
             badge.color,
             (!active || row.section === "settled") &&
-              "opacity-40 grayscale group-hover:opacity-100 group-hover:grayscale-0",
+              "opacity-40 grayscale group-hover/peers-line-row:opacity-100 group-hover/peers-line-row:grayscale-0",
           )}
           aria-hidden
         >
@@ -514,7 +514,7 @@ function ThreadRowView({
         <span
           className={cn(
             "flex shrink-0 items-center",
-            yields && (menuOpen ? "hidden" : "group-hover:hidden"),
+            yields && (menuOpen ? "hidden" : "group-hover/peers-line-row:hidden"),
           )}
         >
           <StatusSlot row={row} status={status} opening={opening} onDismissWoke={onDismissWoke} />
@@ -526,7 +526,7 @@ function ThreadRowView({
               "pointer-events-auto relative -mr-1 flex h-5 shrink-0 items-stretch",
               menuOpen
                 ? "opacity-100"
-                : "w-0 overflow-hidden opacity-0 focus-within:w-auto focus-within:overflow-visible focus-within:opacity-100 group-hover:w-auto group-hover:overflow-visible group-hover:opacity-100",
+                : "w-0 overflow-hidden opacity-0 focus-within:w-auto focus-within:overflow-visible focus-within:opacity-100 group-hover/peers-line-row:w-auto group-hover/peers-line-row:overflow-visible group-hover/peers-line-row:opacity-100",
             )}
           >
             {actions}
@@ -536,7 +536,7 @@ function ThreadRowView({
       <div
         className={cn(
           "truncate text-sm",
-          quiet ? "font-normal text-foreground/75 group-hover:text-foreground" : "font-medium text-foreground",
+          quiet ? "font-normal text-foreground/75 group-hover/peers-line-row:text-foreground" : "font-medium text-foreground",
         )}
       >
         {row.title}
@@ -1112,7 +1112,7 @@ export function PeersLineThreadList({ activeThreadId, onNavigate, experimental_s
           return (
             <div
               key={row.key}
-              className="group absolute inset-x-0"
+              className="group/peers-line-row absolute inset-x-0"
               style={{ top, height: height - 2, zIndex: menuOpen ? 30 : undefined }}
             >
               {row.local !== null ? (
