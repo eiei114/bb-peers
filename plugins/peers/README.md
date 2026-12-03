@@ -1,4 +1,6 @@
-# bb-plugin-peers
+# Peers
+
+Part of the [Peers family](https://github.com/eiei114/bb-peers) of bb plugins.
 
 Connect the [bb](https://github.com/get-bb/bb) on your computers — for
 example the bb on your Mac and the one on your Windows PC — and work in each
@@ -23,12 +25,12 @@ computer it belongs to.
   `ffmpeg`, when it has one), so the agent on the other computer can see them.
 
 For one sidebar list with every computer's threads, newest first, add
-[bb-plugin-peers-line](https://github.com/eiei114/bb-plugin-peers-line).
+[Peers Line](https://github.com/eiei114/bb-peers/tree/main/plugins/peers-line).
 
 ## Setup
 
 Install the plugin on both computers: `bb plugin install peers@bb-community`
-(or from a checkout: `bb plugin install .`). Then connect them from the Peers
+(or from a checkout of bb-peers: `bb plugin install ./plugins/peers`). Then connect them from the Peers
 page as above. Each bb needs an address the other can reach: bb connect (both
 signed in to the same getbb.app account) is the easiest; a Tailscale route
 works too (Settings → Machines).
@@ -104,8 +106,12 @@ workspace; the local thread's environment is only a placeholder bb requires.
 
 ## Development
 
+This plugin lives in the [bb-peers](https://github.com/eiei114/bb-peers) repository with the rest of the
+Peers family; `shared/` there holds the code both plugins use.
+
 ```sh
-npm install
+cd plugins/peers
+npm ci
 npm run typecheck
 bb plugin build
 bb plugin install .

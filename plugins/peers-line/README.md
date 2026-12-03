@@ -1,12 +1,12 @@
-# bb-plugin-peers-line
+# Peers Line
 
-Part of the Peers family of [bb](https://github.com/get-bb/bb) plugins.
+Part of the [Peers family](https://github.com/eiei114/bb-peers) of [bb](https://github.com/get-bb/bb) plugins.
 
 A sidebar thread list with three lines per thread that puts every
 machine's threads in one list, newest first:
 
 - this computer's threads, and
-- with the [Peers](https://github.com/eiei114/bb-plugin-peers) plugin, the
+- with the [Peers](https://github.com/eiei114/bb-peers/tree/main/plugins/peers) plugin, the
   threads of the other bb servers this computer is connected to.
 
 Each row shows the project, the title, the machine and the agent, plus
@@ -39,7 +39,7 @@ is already open here is listed once.
 ## Setup
 
 ```sh
-bb plugin install peers-line@bb-community   # or: bb plugin install .
+bb plugin install peers-line@bb-community   # or, in a checkout: bb plugin install ./plugins/peers-line
 ```
 
 bb uses it as the sidebar's thread list when no other list plugin is
@@ -63,8 +63,12 @@ Plugins → Peers Line → Language.
 
 ## Development
 
+This plugin lives in the [bb-peers](https://github.com/eiei114/bb-peers) repository with the rest of the
+Peers family; `shared/` there holds the code both plugins use.
+
 ```sh
-npm install
+cd plugins/peers-line
+npm ci
 npm run typecheck
 bb plugin build
 bb plugin install .

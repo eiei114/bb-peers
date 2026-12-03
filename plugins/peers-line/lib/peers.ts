@@ -3,10 +3,14 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useSdk } from "@get-bb/plugin-sdk/app";
 import { z } from "zod";
+// Types only: Peers lives in this repository, but it is a separate plugin and
+// may be a different version, so nothing of it is bundled here.
+import type { PEERS_PROVIDER_ID as PeersProviderId } from "../../peers/bridge/target";
+import type { PeerServer as PeersServer, RemoteThread, ThreadTarget, rpcContract } from "../../peers/contract";
 
 const PEERS_PLUGIN_ID = "peers";
 /** The agent Peers registers; its threads run on another machine. */
-export const PEERS_PROVIDER_ID = "peers";
+export const PEERS_PROVIDER_ID: typeof PeersProviderId = "peers";
 /** bb's implicit personal project, the same id on every server. */
 export const PERSONAL_PROJECT_ID = "proj_personal";
 
@@ -47,6 +51,20 @@ export type PeerServer = z.infer<typeof serverSchema>;
 export type PeerThread = z.infer<typeof threadSchema>;
 export type PeerTarget = z.infer<typeof targetSchema>;
 
+// The schemas stay loose for older Peers versions; these stop the build when
+// Peers' own types no longer fit them.
+type Fits<Actual extends Expected, Expected> = Actual;
+export type PeersFit = [
+  Fits<PeersServer, PeerServer>,
+  Fits<RemoteThread, PeerThread>,
+  Fits<ThreadTarget, PeerTarget>,
+];
+
+type PeersRpc = typeof rpcContract;
+type PeersMethod = Extract<keyof PeersRpc, string>;
+/** What a Peers RPC method takes, from Peers' contract. */
+export type PeersInput<Method extends PeersMethod> = z.input<PeersRpc[Method]["input"]>;
+
 export interface ServerThreads {
   server: PeerServer;
   threads: PeerThread[];
@@ -57,7 +75,12 @@ export interface ServerThreads {
 
 type Sdk = ReturnType<typeof useSdk>;
 
-function callPeers<T>(sdk: Sdk, method: string, input: unknown, outputSchema: z.ZodType<T>): Promise<T> {
+function callPeers<Method extends PeersMethod, T>(
+  sdk: Sdk,
+  method: Method,
+  input: PeersInput<Method>,
+  outputSchema: z.ZodType<T>,
+): Promise<T> {
   return sdk.plugins.callRpc({ pluginId: PEERS_PLUGIN_ID, method, input: input as never, outputSchema });
 }
 

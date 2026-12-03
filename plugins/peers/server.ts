@@ -21,7 +21,7 @@ import {
   type PeerCredential,
 } from "./remote";
 import { createConnect } from "./connect";
-import { languageSetting } from "./lib/language";
+import { languageSetting } from "../../shared/language";
 import {
   AUTO_MODEL_ID,
   PEERS_PROVIDER_ID,

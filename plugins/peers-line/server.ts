@@ -5,7 +5,8 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { SNOOZES_CHANGED, rpcContract, type Snooze } from "./contract";
-import { languageSetting } from "./lib/language";
+import { languageSetting } from "../../shared/language";
+import type { PeersInput } from "./lib/peers";
 
 const PREFIX = "snooze:";
 const TICK_MS = 30_000;
@@ -44,7 +45,7 @@ export default function plugin(bb: BbPluginApi) {
         bb.sdk.plugins.callRpc({
           pluginId: "peers",
           method: "thread_archive",
-          input: { ...snooze.target.peer, archived: false } as never,
+          input: { ...snooze.target.peer, archived: false } satisfies PeersInput<"thread_archive"> as never,
           outputSchema: z.object({ ok: z.boolean() }),
         }),
       );
