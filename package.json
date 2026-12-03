@@ -1,11 +1,11 @@
 {
-  "name": "bb-plugin-linked-servers",
+  "name": "bb-plugin-peers",
   "version": "0.1.0",
   "type": "module",
   "keywords": [
     "bb-plugin",
     "bb",
-    "linked-servers",
+    "peers",
     "multi-server",
     "remote"
   ],
@@ -14,8 +14,8 @@
     "bbPluginSdk": ">=0.6.216"
   },
   "bb": {
-    "name": "Linked Servers",
-    "description": "See and drive the threads of other bb servers this machine has joined: a sidebar of their threads, a conversation view with follow-ups, and `bb linked` for agents.",
+    "name": "Peers",
+    "description": "See and drive the threads of other bb servers this machine has joined: a sidebar of their threads, a conversation view with follow-ups, and `bb peers` for agents.",
     "branding": {
       "icon": "Server"
     },
@@ -61,7 +61,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/eiei114/bb-plugin-linked-servers.git"
+    "url": "https://github.com/eiei114/bb-plugin-peers.git"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
