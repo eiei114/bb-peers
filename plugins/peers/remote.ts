@@ -1,0 +1,371 @@
+// Talking to peer bb servers.
+//
+// A peer is any bb server this machine is enrolled in as an execution machine
+// (`bb machine create --provider manual` on that server, then its installer
+// here). The installer leaves ~/.bb-machines/<server-host>/config.json (server
+// URL and the bb connect machine header) and auth.json (the machine key). The
+// bb host daemon uses the same credential for agents' `bb` commands; this
+// module uses it to read and drive that server's threads over its HTTP API.
+// Credentials never leave the bb server process: RPC results carry no headers
+// or keys.
+import { readdir, readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { ExecutionOptions, Indicator, PeerServer, RemoteThread } from "./contract";
+
+/** Where a peer project is checked out: a machine of that server and a path on it. */
+export interface ProjectSource {
+  hostId: string;
+  machineName: string;
+  path: string | null;
+  isDefault: boolean;
+}
+
+const REQUEST_TIMEOUT_MS = 20_000;
+const UPLOAD_TIMEOUT_MS = 120_000;
+const CACHE_MS = 60_000;
+const USER_AGENT = "bb-plugin-peers";
+
+export interface PeerCredential {
+  id: string;
+  url: string;
+  headers: Record<string, string>;
+}
+
+type Json = Record<string, unknown>;
+
+export function machinesDir(override?: string): string {
+  const fromEnv = process.env.BB_PEERS_DIR?.trim();
+  return override?.trim() || fromEnv || join(homedir(), ".bb-machines");
+}
+
+async function readJson(path: string): Promise<Json | null> {
+  try {
+    const value: unknown = JSON.parse(await readFile(path, "utf8"));
+    return isObject(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function isObject(value: unknown): value is Json {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Every server this machine has joined, read fresh from disk. */
+export async function discoverPeers(dir: string): Promise<PeerCredential[]> {
+  let names: string[];
+  try {
+    names = (await readdir(dir, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+  } catch {
+    return [];
+  }
+  const peers: PeerCredential[] = [];
+  for (const name of names.sort()) {
+    const config = await readJson(join(dir, name, "config.json"));
+    const auth = await readJson(join(dir, name, "auth.json"));
+    const url = typeof config?.serverUrl === "string" ? config.serverUrl : null;
+    const hostKey = typeof auth?.hostKey === "string" ? auth.hostKey : null;
+    if (url === null || hostKey === null) continue;
+    const extra: Record<string, string> = {};
+    const serverHeaders = config?.serverHeaders;
+    if (isObject(serverHeaders)) {
+      for (const [key, value] of Object.entries(serverHeaders)) {
+        if (typeof value === "string") extra[key.toLowerCase()] = value;
+      }
+    }
+    peers.push({
+      id: name,
+      url: url.replace(/\/+$/u, ""),
+      headers: { authorization: `Bearer ${hostKey}`, ...extra },
+    });
+  }
+  return peers;
+}
+
+export class RemoteError extends Error {
+  constructor(
+    message: string,
+    readonly status: number | null,
+  ) {
+    super(message);
+    this.name = "RemoteError";
+  }
+}
+
+export function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+export async function remoteRequest(
+  peer: PeerCredential,
+  method: "GET" | "POST",
+  path: string,
+  body?: unknown,
+): Promise<unknown> {
+  const isForm = body instanceof FormData;
+  let response: Response;
+  try {
+    response = await fetch(`${peer.url}${path}`, {
+      method,
+      headers: {
+        ...peer.headers,
+        accept: "application/json",
+        "user-agent": USER_AGENT,
+        ...(body === undefined || isForm ? {} : { "content-type": "application/json" }),
+      },
+      body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
+      signal: AbortSignal.timeout(isForm ? UPLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS),
+    });
+  } catch (cause) {
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    throw new RemoteError(`${hostOf(peer.url)} is unreachable: ${reason}`, null);
+  }
+  if (response.status === 204) return null;
+  const text = await response.text();
+  if (!response.ok) {
+    let detail = text.trim().slice(0, 300);
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (isObject(parsed)) {
+        const message = parsed.message ?? parsed.error;
+        if (typeof message === "string") detail = message;
+      }
+    } catch {
+      // keep the raw text
+    }
+    if (response.status === 503 && /offline/iu.test(detail)) {
+      throw new RemoteError(`${hostOf(peer.url)} is offline (the computer may be asleep)`, 503);
+    }
+    throw new RemoteError(
+      `${hostOf(peer.url)} answered HTTP ${response.status}${detail === "" ? "" : `: ${detail}`}`,
+      response.status,
+    );
+  }
+  if (text.trim() === "") return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new RemoteError(`${hostOf(peer.url)} sent a response that is not JSON`, response.status);
+  }
+}
+
+export function webSocketUrl(peer: PeerCredential): string {
+  return `${peer.url.replace(/^http/u, "ws")}/ws`;
+}
+
+export function webSocketHeaders(peer: PeerCredential): Record<string, string> {
+  return { ...peer.headers, "user-agent": USER_AGENT };
+}
+
+function str(value: unknown): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+function num(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+export function asArray(value: unknown, key?: string): Json[] {
+  const list = Array.isArray(value)
+    ? value
+    : key !== undefined && isObject(value) && Array.isArray(value[key])
+      ? (value[key] as unknown[])
+      : [];
+  return list.filter(isObject);
+}
+
+interface ServerDirectory {
+  label: string | null;
+  machines: Map<string, string>;
+  projects: Map<string, { name: string; sources: ProjectSource[] }>;
+  fetchedAt: number;
+}
+
+/** Remote server facts that change rarely, cached per peer. */
+export class DirectoryCache {
+  private readonly entries = new Map<string, ServerDirectory>();
+
+  async get(peer: PeerCredential, force = false): Promise<ServerDirectory> {
+    const cached = this.entries.get(peer.id);
+    if (!force && cached !== undefined && Date.now() - cached.fetchedAt < CACHE_MS) {
+      return cached;
+    }
+    const [hosts, projects] = await Promise.all([
+      remoteRequest(peer, "GET", "/api/v1/hosts"),
+      remoteRequest(peer, "GET", "/api/v1/projects"),
+    ]);
+    const machines = new Map<string, string>();
+    let label: string | null = null;
+    for (const host of asArray(hosts, "hosts")) {
+      const id = str(host.id);
+      const name = str(host.name);
+      if (id === null || name === null) continue;
+      machines.set(id, name);
+      // The server's own machine has no route; joined machines have one.
+      if (label === null && (host.route === null || host.route === undefined)) label = name;
+    }
+    const projectMap = new Map<string, { name: string; sources: ProjectSource[] }>();
+    for (const project of asArray(projects, "projects")) {
+      const id = str(project.id);
+      if (id === null) continue;
+      const sources = asArray(project.sources, "sources")
+        .map((source) => {
+          const hostId = str(source.hostId);
+          return hostId === null
+            ? null
+            : {
+                hostId,
+                machineName: machines.get(hostId) ?? hostId,
+                path: str(source.path),
+                isDefault: source.isDefault === true,
+              };
+        })
+        .filter((source): source is ProjectSource => source !== null);
+      projectMap.set(id, { name: str(project.name) ?? id, sources });
+    }
+    const entry = { label, machines, projects: projectMap, fetchedAt: Date.now() };
+    this.entries.set(peer.id, entry);
+    return entry;
+  }
+
+  peek(peerId: string): ServerDirectory | undefined {
+    return this.entries.get(peerId);
+  }
+}
+
+export function serverInfo(
+  peer: PeerCredential,
+  directory: ServerDirectory | undefined,
+  error: string | null,
+  live: boolean,
+): PeerServer {
+  return {
+    id: peer.id,
+    label: directory?.label ?? hostOf(peer.url),
+    url: peer.url,
+    ok: error === null,
+    error,
+    updates: live ? "live" : "polling",
+  };
+}
+
+export function indicatorFor(thread: Json): Indicator {
+  const status = str(thread.status) ?? "idle";
+  if (thread.hasPendingInteraction === true) return "waiting-for-input";
+  if (status === "active" || status === "starting" || status === "stopping" || status === "pending") {
+    return "runtime";
+  }
+  if (str(thread.queuedWork) !== null && thread.queuedWork !== "none") return "queued-waiting";
+  const updatedAt = num(thread.updatedAt) ?? 0;
+  const lastReadAt = num(thread.lastReadAt) ?? 0;
+  const unread = updatedAt > lastReadAt + 1000;
+  if (status === "error") return "unread-error";
+  return unread ? "unread-success" : "none";
+}
+
+export function toRemoteThread(thread: Json, directory: ServerDirectory | undefined): RemoteThread {
+  const projectId = str(thread.projectId);
+  const hostId = str(thread.environmentHostId);
+  const runtime = isObject(thread.runtime) ? thread.runtime : null;
+  const failure = runtime?.failure;
+  const createdAt = num(thread.createdAt) ?? 0;
+  return {
+    id: str(thread.id) ?? "",
+    title: str(thread.title) ?? str(thread.titleFallback) ?? "Untitled thread",
+    status: str(thread.status) ?? "idle",
+    indicator: indicatorFor(thread),
+    updatedAt: num(thread.updatedAt) ?? num(thread.createdAt) ?? 0,
+    activityAt: Math.max(num(thread.latestAttentionAt) ?? 0, createdAt) || (num(thread.updatedAt) ?? 0),
+    projectId,
+    projectName: projectId === null ? null : (directory?.projects.get(projectId)?.name ?? null),
+    providerId: str(thread.providerId),
+    hostId,
+    machineName: hostId === null ? null : (directory?.machines.get(hostId) ?? null),
+    parentThreadId: str(thread.parentThreadId),
+    failure:
+      typeof failure === "string"
+        ? failure
+        : isObject(failure)
+          ? (str(failure.message) ?? str(failure.kind))
+          : null,
+    hasPendingInteraction: thread.hasPendingInteraction === true,
+    archivedAt: num(thread.archivedAt),
+  };
+}
+
+export function toExecutionOptions(body: unknown): ExecutionOptions {
+  const value = isObject(body) ? body : {};
+  const loadError = isObject(value.modelLoadError) ? value.modelLoadError : null;
+  return {
+    providers: asArray(value.providers).map((provider) => {
+      const capabilities = isObject(provider.capabilities) ? provider.capabilities : {};
+      return {
+        id: str(provider.id) ?? "",
+        displayName: str(provider.displayName) ?? str(provider.id) ?? "",
+        available: provider.available !== false,
+        permissionModes: (Array.isArray(capabilities.permissionModes) ? capabilities.permissionModes : []).filter(
+          (mode): mode is string => typeof mode === "string",
+        ),
+        reasoningLevels: asArray(provider.reasoningLevels).map((level) => ({
+          id: str(level.id) ?? "",
+          label: str(level.label) ?? str(level.id) ?? "",
+        })),
+      };
+    }),
+    models: asArray(value.models).map((model) => ({
+      id: str(model.id) ?? str(model.model) ?? "",
+      displayName: str(model.displayName) ?? str(model.model) ?? "",
+      isDefault: model.isDefault === true,
+      reasoningEfforts: (Array.isArray(model.supportedReasoningEfforts) ? model.supportedReasoningEfforts : [])
+        .map((effort) => (typeof effort === "string" ? effort : isObject(effort) ? str(effort.id) ?? str(effort.reasoningEffort) : null))
+        .filter((effort): effort is string => effort !== null),
+      defaultReasoningEffort: str(model.defaultReasoningEffort),
+    })),
+    permissionCeiling: str(value.permissionCeiling),
+    modelLoadError:
+      loadError === null ? null : [str(loadError.code), str(loadError.detail)].filter(Boolean).join(": ") || "failed",
+  };
+}
+
+export function unwrapThread(body: unknown): Json {
+  if (isObject(body)) {
+    return isObject(body.thread) ? body.thread : body;
+  }
+  throw new RemoteError("The server returned no thread", null);
+}
+
+export function spawnedThreadId(body: unknown): string {
+  if (isObject(body)) {
+    const thread = isObject(body.thread) ? body.thread : null;
+    const id = str(thread?.id) ?? str(body.threadId) ?? str(body.id);
+    if (id !== null) return id;
+  }
+  throw new RemoteError("The server did not say which thread it created", null);
+}
+
+/** Upload one file to a remote project's attachments; returns the input item. */
+export async function uploadAttachment(
+  peer: PeerCredential,
+  projectId: string,
+  file: { name: string; mimeType: string; dataBase64: string },
+): Promise<Json> {
+  const bytes = Buffer.from(file.dataBase64, "base64");
+  const form = new FormData();
+  form.append("file", new Blob([bytes], { type: file.mimeType || "application/octet-stream" }), file.name);
+  const body = await remoteRequest(peer, "POST", `/api/v1/projects/${encodeURIComponent(projectId)}/attachments`, form);
+  if (!isObject(body) || (body.type !== "localImage" && body.type !== "localFile")) {
+    throw new RemoteError(`Uploading ${file.name} returned no attachment`, null);
+  }
+  const item: Json = { type: body.type, path: body.path };
+  for (const key of ["sourceProjectId", "name", "mimeType", "sizeBytes"] as const) {
+    if (body[key] !== undefined && body[key] !== null) item[key] = body[key];
+  }
+  return item;
+}

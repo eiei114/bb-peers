@@ -1,0 +1,190 @@
+// Shared RPC contract between server.ts and app.tsx (and the Peers Line
+// plugin, which calls these by name). app.tsx imports types only; the
+// schemas run at the wire boundary on the server.
+import { defineRpcContract } from "@get-bb/plugin-sdk";
+import { z } from "zod";
+
+export { PEERS_CHANGED } from "./lib/signal";
+export type { PeersChange } from "./lib/signal";
+
+export const peerServerSchema = z.object({
+  /** Folder name under ~/.bb-machines, e.g. "my-mac.getbb.app". */
+  id: z.string(),
+  /** The remote server machine's name, or its host name until it answers. */
+  label: z.string(),
+  /** Base URL of the remote server (also its web UI). */
+  url: z.string(),
+  ok: z.boolean(),
+  error: z.string().nullable(),
+  /** "live" while a change stream is open, "polling" otherwise. */
+  updates: z.enum(["live", "polling"]),
+});
+export type PeerServer = z.infer<typeof peerServerSchema>;
+
+export const indicatorSchema = z.enum([
+  "none",
+  "runtime",
+  "waiting-for-input",
+  "unread-error",
+  "unread-success",
+  "queued-waiting",
+]);
+export type Indicator = z.infer<typeof indicatorSchema>;
+
+export const remoteThreadSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  status: z.string(),
+  indicator: indicatorSchema,
+  updatedAt: z.number(),
+  /** When the thread last finished work or needed the user (reading it does not count); bb's own list sorts on it. */
+  activityAt: z.number(),
+  projectId: z.string().nullable(),
+  projectName: z.string().nullable(),
+  providerId: z.string().nullable(),
+  hostId: z.string().nullable(),
+  machineName: z.string().nullable(),
+  parentThreadId: z.string().nullable(),
+  failure: z.string().nullable(),
+  hasPendingInteraction: z.boolean(),
+  /** When the thread was archived; null when it is not. */
+  archivedAt: z.number().nullable(),
+});
+export type RemoteThread = z.infer<typeof remoteThreadSchema>;
+
+export const executionOptionsSchema = z.object({
+  providers: z.array(
+    z.object({
+      id: z.string(),
+      displayName: z.string(),
+      available: z.boolean(),
+      permissionModes: z.array(z.string()),
+      reasoningLevels: z.array(z.object({ id: z.string(), label: z.string() })),
+    }),
+  ),
+  models: z.array(
+    z.object({
+      id: z.string(),
+      displayName: z.string(),
+      isDefault: z.boolean(),
+      reasoningEfforts: z.array(z.string()),
+      defaultReasoningEffort: z.string().nullable(),
+    }),
+  ),
+  permissionCeiling: z.string().nullable(),
+  modelLoadError: z.string().nullable(),
+});
+export type ExecutionOptions = z.infer<typeof executionOptionsSchema>;
+
+const serverRef = z.object({ serverId: z.string().min(1) });
+const threadRef = serverRef.extend({ threadId: z.string().min(1) });
+
+/** Where a local Peers-provider thread runs. */
+export const threadTargetSchema = z.object({
+  serverId: z.string(),
+  serverLabel: z.string(),
+  providerId: z.string().nullable(),
+  providerName: z.string().nullable(),
+  model: z.string().nullable(),
+  /** The peer thread this one follows; null until the peer has created it. */
+  remoteThreadId: z.string().nullable(),
+});
+export type ThreadTarget = z.infer<typeof threadTargetSchema>;
+
+// ---- Connecting two computers ------------------------------------------------
+
+/** An invite this server made for another computer to join it. */
+export const inviteSchema = z.object({
+  /** What the other computer pastes. Carries a one-time enrollment secret. */
+  code: z.string(),
+  /** The pending machine the invite created here. */
+  hostId: z.string(),
+  expiresAt: z.number(),
+  serverUrl: z.string(),
+});
+export type Invite = z.infer<typeof inviteSchema>;
+
+/** Progress of joining another server (and, optionally, it joining back). */
+export const joinJobSchema = z.object({
+  id: z.string(),
+  serverLabel: z.string(),
+  serverUrl: z.string(),
+  state: z.enum(["running", "done", "failed"]),
+  /** "skipped" when this computer had already joined that server. */
+  install: z.enum(["running", "done", "skipped", "failed"]),
+  /** The other server joining this one, when the invite asked for it. */
+  back: z.enum(["off", "waiting", "running", "done", "already", "failed"]),
+  error: z.string().nullable(),
+  /** The installer's last lines, for when something goes wrong. */
+  log: z.array(z.string()),
+});
+export type JoinJob = z.infer<typeof joinJobSchema>;
+
+export const inviteStatusSchema = z.object({
+  state: z.enum(["waiting", "joined", "expired", "gone"]),
+  /** The joined computer's name. */
+  machineName: z.string().nullable(),
+  /** This server joining that computer back. */
+  back: joinJobSchema.nullable(),
+});
+export type InviteStatus = z.infer<typeof inviteStatusSchema>;
+
+export const joinCheckSchema = z.object({
+  serverLabel: z.string(),
+  serverUrl: z.string(),
+  expiresAt: z.number(),
+  connectBack: z.boolean(),
+  /** Why joining cannot go ahead, or "joined" when only the way back is left. */
+  problem: z.enum(["expired", "self", "joined"]).nullable(),
+});
+export type JoinCheck = z.infer<typeof joinCheckSchema>;
+
+const codeInput = z.object({ code: z.string().min(1).max(8_000) });
+
+export const rpcContract = defineRpcContract({
+  invite_create: {
+    input: z.object({ connectBack: z.boolean() }),
+    output: inviteSchema,
+  },
+  invite_status: {
+    input: z.object({ hostId: z.string().min(1) }),
+    output: inviteStatusSchema,
+  },
+  invite_cancel: {
+    input: z.object({ hostId: z.string().min(1) }),
+    output: z.object({ ok: z.boolean() }),
+  },
+  join_check: { input: codeInput, output: joinCheckSchema },
+  join_start: { input: codeInput, output: joinJobSchema },
+  join_status: {
+    input: z.object({ jobId: z.string().min(1) }),
+    output: z.object({ job: joinJobSchema.nullable() }),
+  },
+  /** Called by a computer that just joined this server, to have this server join it back. */
+  peer_join: {
+    input: codeInput.extend({ token: z.string().min(1).max(200) }),
+    output: z.object({ jobId: z.string().nullable(), already: z.boolean() }),
+  },
+
+  thread_mirror: {
+    input: threadRef,
+    output: z.object({ threadId: z.string(), created: z.boolean() }),
+  },
+  thread_targets: {
+    input: z.object({ threadIds: z.array(z.string()).max(500) }),
+    output: z.object({ targets: z.record(z.string(), threadTargetSchema.nullable()) }),
+  },
+  servers_list: {
+    input: z.null(),
+    output: z.object({ servers: z.array(peerServerSchema) }),
+  },
+  threads_list: {
+    input: serverRef.extend({ archived: z.boolean().optional() }),
+    output: z.object({ threads: z.array(remoteThreadSchema) }),
+  },
+  /** Archive (with its child threads) or unarchive a thread on a peer. */
+  thread_archive: {
+    input: threadRef.extend({ archived: z.boolean() }),
+    output: z.object({ ok: z.boolean() }),
+  },
+});
