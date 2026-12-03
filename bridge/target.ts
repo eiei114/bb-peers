@@ -2,6 +2,9 @@
 
 export const PEERS_PROVIDER_ID = "peers";
 
+/** bb's implicit personal project: threads with a machine but no repository. Same id on every server. */
+export const PERSONAL_PROJECT_ID = "proj_personal";
+
 /** The model the picker offers before the bridge has listed the peers' models. */
 export const AUTO_MODEL_ID = "peers-auto";
 

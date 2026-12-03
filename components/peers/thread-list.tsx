@@ -14,7 +14,7 @@ import {
   type PluginSidebarThreadIndicator,
   type PluginThreadListProps,
 } from "@get-bb/plugin-sdk/app";
-import { PEERS_PROVIDER_ID } from "@/bridge/target";
+import { PEERS_PROVIDER_ID, PERSONAL_PROJECT_ID } from "@/bridge/target";
 import type { RemoteThread, rpcContract } from "@/contract";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
@@ -33,6 +33,9 @@ interface Row {
   providerId: string | null;
   indicator: PluginSidebarThreadIndicator;
   unread: boolean;
+  /** Working threads come first, as in bb's own list. */
+  working: boolean;
+  /** When the thread last answered or needed the user; newer first. */
   at: number;
   /** Set for a thread that exists here. */
   local: PluginSidebarThread | null;
@@ -48,11 +51,29 @@ const WORKING: ReadonlySet<string> = new Set([
   "workflow",
 ]);
 
+const BUSY: ReadonlySet<string> = new Set(["starting", "active", "stopping"]);
+
 const japanese = typeof navigator !== "undefined" && navigator.language.toLowerCase().startsWith("ja");
 
 const LABELS = japanese
-  ? { input: "入力待ち", working: "作業中", error: "エラー", now: "今", empty: "スレッドはありません", opening: "開いています…" }
-  : { input: "Needs input", working: "Working", error: "Error", now: "now", empty: "No threads", opening: "Opening…" };
+  ? {
+      input: "入力待ち",
+      working: "作業中",
+      error: "エラー",
+      now: "今",
+      empty: "スレッドはありません",
+      opening: "開いています…",
+      personal: "個人",
+    }
+  : {
+      input: "Needs input",
+      working: "Working",
+      error: "Error",
+      now: "now",
+      empty: "No threads",
+      opening: "Opening…",
+      personal: "Personal",
+    };
 
 function shortTime(epochMs: number): string {
   if (epochMs <= 0) return "";
@@ -96,7 +117,7 @@ function Status({ row, opening }: { row: Row; opening: boolean }) {
       ? LABELS.input
       : row.indicator === "unread-error"
         ? LABELS.error
-        : WORKING.has(row.indicator)
+        : row.working || WORKING.has(row.indicator)
           ? LABELS.working
           : null;
   return (
@@ -220,6 +241,7 @@ export function AllMachinesThreadList({ activeThreadId, onNavigate, experimental
 
   const rows = useMemo(() => {
     const projectNames = new Map(sidebar.projects.map((project) => [project.id, project.name]));
+    const personalName = sidebar.projects.find((project) => project.isPersonal)?.name ?? LABELS.personal;
     const remoteByKey = new Map<string, RemoteThread>();
     for (const entry of peers.state ?? []) {
       for (const thread of entry.threads ?? []) remoteByKey.set(`${entry.server.id}|${thread.id}`, thread);
@@ -230,18 +252,22 @@ export function AllMachinesThreadList({ activeThreadId, onNavigate, experimental
       const base = {
         key: thread.id,
         title: thread.displayTitle,
-        projectName: projectNames.get(thread.projectId) ?? "",
+        projectName: projectNames.get(thread.projectId) ?? (thread.projectId === PERSONAL_PROJECT_ID ? personalName : ""),
         unread: thread.isUnread,
         local: thread,
         peer: null,
       };
-      const at = Math.max(thread.experimental_statusChangedAt || 0, thread.createdAt);
+      // bb's own list orders by when a thread last answered or needed the
+      // user, so reading a thread does not move it.
+      const at = Math.max(thread.latestAttentionAt || 0, thread.createdAt);
+      const working = BUSY.has(thread.status);
       if (thread.providerId !== PEERS_PROVIDER_ID) {
         out.push({
           ...base,
           machineName: thread.host?.name ?? "",
           providerId: thread.providerId,
           indicator: thread.indicator,
+          working,
           at,
         });
         continue;
@@ -257,6 +283,7 @@ export function AllMachinesThreadList({ activeThreadId, onNavigate, experimental
         machineName: remote?.machineName ?? target?.serverLabel ?? "",
         providerId: target?.providerId ?? remote?.providerId ?? null,
         indicator: thread.indicator === "none" && remote !== undefined ? remote.indicator : thread.indicator,
+        working: working || (remote !== undefined && BUSY.has(remote.status)),
         at: Math.max(at, remote?.activityAt ?? 0),
       });
     }
@@ -269,18 +296,19 @@ export function AllMachinesThreadList({ activeThreadId, onNavigate, experimental
         out.push({
           key: `${entry.server.id}|${thread.id}`,
           title: thread.title,
-          projectName: thread.projectName ?? "",
+          projectName: thread.projectId === PERSONAL_PROJECT_ID ? personalName : (thread.projectName ?? ""),
           machineName: thread.machineName ?? entry.server.label,
           providerId: thread.providerId,
           indicator: thread.indicator,
           unread: thread.indicator === "unread-success" || thread.indicator === "unread-error",
+          working: BUSY.has(thread.status),
           at: thread.activityAt,
           local: null,
           peer: { serverId: entry.server.id, serverLabel: entry.server.label, thread },
         });
       }
     }
-    return out.sort((a, b) => b.at - a.at);
+    return out.sort((a, b) => (a.working === b.working ? b.at - a.at : a.working ? -1 : 1));
   }, [localThreads, peers.state, sidebar.projects, targets]);
 
   const providerById = useMemo(() => new Map(providers.map((provider) => [provider.id, provider])), [providers]);

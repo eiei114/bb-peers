@@ -36,7 +36,7 @@ export const remoteThreadSchema = z.object({
   status: z.string(),
   indicator: indicatorSchema,
   updatedAt: z.number(),
-  /** When the thread last started or finished work (reading it does not count). */
+  /** When the thread last finished work or needed the user (reading it does not count); bb's own list sorts on it. */
   activityAt: z.number(),
   projectId: z.string().nullable(),
   projectName: z.string().nullable(),

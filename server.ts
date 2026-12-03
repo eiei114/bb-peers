@@ -41,6 +41,7 @@ import {
 import {
   AUTO_MODEL_ID,
   PEERS_PROVIDER_ID,
+  PERSONAL_PROJECT_ID,
   attachMessage,
   decodeProviderThreadId,
   decodeTarget,
@@ -156,6 +157,13 @@ export default async function plugin(bb: BbPluginApi) {
       scope: "host",
     },
     deriveProviderOptions(context) {
+      if (context.projectId === PERSONAL_PROJECT_ID) {
+        const dirValue = context.settings.machinesDir;
+        return {
+          projectPersonal: true,
+          ...(typeof dirValue === "string" && dirValue.trim() !== "" ? { machinesDir: dirValue.trim() } : {}),
+        };
+      }
       const project = localProjects.get(context.projectId);
       if (project === undefined) void refreshLocalProjects();
       const dirValue = context.settings.machinesDir;
@@ -669,20 +677,24 @@ export default async function plugin(bb: BbPluginApi) {
     const remoteProjectId = typeof remote.projectId === "string" ? remote.projectId : null;
     const providerId = typeof remote.providerId === "string" ? remote.providerId : null;
     if (remoteProjectId === null || providerId === null) throw new Error("That thread has no project or agent to continue with");
-    const remoteProject = asArray(await remoteRequest(peer, "GET", "/api/v1/projects"), "projects").find(
-      (project) => project.id === remoteProjectId,
-    );
-    const projectName = typeof remoteProject?.name === "string" ? remoteProject.name : remoteProjectId;
-    await refreshLocalProjects();
-    const local = matchProject(
-      [...localProjects].map(([id, project]) => ({ id, ...project })),
-      {
-        name: projectName,
-        gitRemoteUrl: typeof remoteProject?.gitRemoteUrl === "string" ? remoteProject.gitRemoteUrl : null,
-      },
-    );
-    if (local === undefined) {
-      throw new Error(`No project here matches "${projectName}". Add the same repository as a project on this bb first.`);
+    // A personal thread (no repository) goes to the personal project here.
+    let local: { id: string } | undefined = { id: PERSONAL_PROJECT_ID };
+    if (remoteProjectId !== PERSONAL_PROJECT_ID) {
+      const remoteProject = asArray(await remoteRequest(peer, "GET", "/api/v1/projects"), "projects").find(
+        (project) => project.id === remoteProjectId,
+      );
+      const projectName = typeof remoteProject?.name === "string" ? remoteProject.name : remoteProjectId;
+      await refreshLocalProjects();
+      local = matchProject(
+        [...localProjects].map(([id, project]) => ({ id, ...project })),
+        {
+          name: projectName,
+          gitRemoteUrl: typeof remoteProject?.gitRemoteUrl === "string" ? remoteProject.gitRemoteUrl : null,
+        },
+      );
+      if (local === undefined) {
+        throw new Error(`No project here matches "${projectName}". Add the same repository as a project on this bb first.`);
+      }
     }
     const model = await peerModelOf(peer, remoteThreadId, providerId, remoteProjectId);
     if (model === null) throw new Error("Could not tell which model that thread runs on");

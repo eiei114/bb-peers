@@ -283,7 +283,7 @@ export function toRemoteThread(thread: Json, directory: ServerDirectory | undefi
     status: str(thread.status) ?? "idle",
     indicator: indicatorFor(thread),
     updatedAt: num(thread.updatedAt) ?? num(thread.createdAt) ?? 0,
-    activityAt: Math.max(num(thread.statusChangedAt) ?? 0, createdAt) || (num(thread.updatedAt) ?? 0),
+    activityAt: Math.max(num(thread.latestAttentionAt) ?? 0, createdAt) || (num(thread.updatedAt) ?? 0),
     projectId,
     projectName: projectId === null ? null : (directory?.projects.get(projectId)?.name ?? null),
     providerId: str(thread.providerId),

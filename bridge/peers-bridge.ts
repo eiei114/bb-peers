@@ -49,6 +49,7 @@ import { inputText, isObject, newTranslator, toRemoteEvent, translate, type Json
 import {
   AUTO_MODEL_ID,
   PEERS_PROVIDER_ID,
+  PERSONAL_PROJECT_ID,
   decodeProviderThreadId,
   decodeTarget,
   encodeProviderThreadId,
@@ -57,6 +58,13 @@ import {
   parseAttachMessage,
   type PeerTarget,
 } from "./target";
+
+interface SessionProject {
+  name: string;
+  gitRemote?: string;
+  /** The local thread is in bb's personal project, so the peer's personal project takes it. */
+  personal?: boolean;
+}
 
 const ACTIVE_POLL_MS = 700;
 const IDLE_POLL_MS = 2_000;
@@ -211,11 +219,15 @@ function remember(session: Session): void {
 
 let peersDir = machinesDir();
 
-function applyProviderOptions(options: unknown): { projectName?: string; projectGitRemote?: string } {
+function applyProviderOptions(options: unknown): { projectName?: string; projectGitRemote?: string; personal: boolean } {
   const value = isObject(options) ? options : {};
   const dir = str(value.machinesDir);
   peersDir = machinesDir(dir);
-  return { projectName: str(value.projectName), projectGitRemote: str(value.projectGitRemote) };
+  return {
+    projectName: str(value.projectName),
+    projectGitRemote: str(value.projectGitRemote),
+    personal: value.projectPersonal === true,
+  };
 }
 
 async function findPeer(serverId: string): Promise<PeerCredential> {
@@ -244,7 +256,7 @@ interface Session {
   remoteThreadId: string | null;
   peer: PeerCredential | null;
   cwd: string;
-  project: { name: string; gitRemote?: string };
+  project: SessionProject;
   remoteProjectId: string | null;
   remoteProviderId: string | null;
   /** Last peer event seq replayed here; null until it is known. */
@@ -272,7 +284,7 @@ function newSession(args: {
   serverId: string;
   remoteThreadId: string | null;
   cwd: string;
-  project: { name: string; gitRemote?: string };
+  project: SessionProject;
 }): Session {
   return {
     ...args,
@@ -587,6 +599,7 @@ async function remoteInputFor(
 
 /** The peer project that matches this thread's local project: same git remote, else same name. */
 async function peerProjectFor(session: Session, peer: PeerCredential): Promise<string> {
+  if (session.project.personal === true) return PERSONAL_PROJECT_ID;
   const projects = asArray(await remoteRequest(peer, "GET", "/api/v1/projects"), "projects");
   const match = matchProject(projects, { name: session.project.name, gitRemoteUrl: session.project.gitRemote });
   const id = match === undefined ? undefined : str(match.id);
@@ -775,9 +788,13 @@ function parse<T>(schema: { safeParse: (value: unknown) => { success: true; data
   return parsed.data;
 }
 
-function projectOf(cwd: string, providerOptions: unknown): { name: string; gitRemote?: string } {
-  const { projectName, projectGitRemote } = applyProviderOptions(providerOptions);
-  return { name: projectName ?? basename(cwd), ...(projectGitRemote === undefined ? {} : { gitRemote: projectGitRemote }) };
+function projectOf(cwd: string, providerOptions: unknown): SessionProject {
+  const { projectName, projectGitRemote, personal } = applyProviderOptions(providerOptions);
+  return {
+    name: projectName ?? basename(cwd),
+    ...(projectGitRemote === undefined ? {} : { gitRemote: projectGitRemote }),
+    ...(personal ? { personal } : {}),
+  };
 }
 
 const handlers: Record<string, Handler> = {
