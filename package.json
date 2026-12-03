@@ -1,0 +1,49 @@
+{
+  "name": "bb-plugin-all-machines",
+  "version": "0.1.0",
+  "type": "module",
+  "keywords": [
+    "bb-plugin",
+    "bb",
+    "sidebar",
+    "thread-list",
+    "peers"
+  ],
+  "engines": {
+    "bb": ">=0.51",
+    "bbPluginSdk": ">=0.6.216"
+  },
+  "bb": {
+    "name": "All machines",
+    "description": "A sidebar thread list for every machine: this computer's threads and, with the Peers plugin, the threads of other bb servers, newest first, each row showing the project, the machine and the agent.",
+    "branding": {
+      "icon": "./assets/icon.svg"
+    },
+    "app": "./app.tsx"
+  },
+  "bbMarketplace": {
+    "category": "productivity"
+  },
+  "dependencies": {
+    "@get-bb/plugin-sdk": "0.6.216",
+    "clsx": "^2.1.1",
+    "tailwind-merge": "^3.7.0",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.7.0"
+  },
+  "description": "A sidebar thread list for every machine: this computer's threads and its peers', newest first.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/eiei114/bb-plugin-all-machines.git"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "bb plugin build"
+  }
+}

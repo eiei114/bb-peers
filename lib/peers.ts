@@ -1,0 +1,197 @@
+// The other machines' threads, read from the Peers plugin when it is
+// installed. Without Peers the list shows this computer's threads only.
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useSdk } from "@get-bb/plugin-sdk/app";
+import { z } from "zod";
+
+const PEERS_PLUGIN_ID = "peers";
+/** The agent Peers registers; its threads run on another machine. */
+export const PEERS_PROVIDER_ID = "peers";
+/** bb's implicit personal project, the same id on every server. */
+export const PERSONAL_PROJECT_ID = "proj_personal";
+
+const POLL_MS = 10_000;
+
+const serverSchema = z.looseObject({
+  id: z.string(),
+  label: z.string(),
+  ok: z.boolean(),
+  error: z.string().nullable(),
+});
+
+const threadSchema = z.looseObject({
+  id: z.string(),
+  title: z.string(),
+  status: z.string(),
+  indicator: z.string(),
+  activityAt: z.number(),
+  projectId: z.string().nullable(),
+  projectName: z.string().nullable(),
+  providerId: z.string().nullable(),
+  machineName: z.string().nullable(),
+  parentThreadId: z.string().nullable(),
+});
+
+const targetSchema = z.looseObject({
+  serverId: z.string(),
+  serverLabel: z.string(),
+  providerId: z.string().nullable(),
+  remoteThreadId: z.string().nullable(),
+});
+
+export type PeerServer = z.infer<typeof serverSchema>;
+export type PeerThread = z.infer<typeof threadSchema>;
+export type PeerTarget = z.infer<typeof targetSchema>;
+
+export interface ServerThreads {
+  server: PeerServer;
+  threads: PeerThread[];
+  error: string | null;
+}
+
+type Sdk = ReturnType<typeof useSdk>;
+
+function callPeers<T>(sdk: Sdk, method: string, input: unknown, outputSchema: z.ZodType<T>): Promise<T> {
+  return sdk.plugins.callRpc({ pluginId: PEERS_PLUGIN_ID, method, input: input as never, outputSchema });
+}
+
+function errorText(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+/**
+ * Every peer server with its threads, read every few seconds and when the
+ * window regains focus. Null until the first read; an empty list when Peers
+ * is not installed or has no peers.
+ */
+export function usePeerThreads(): ServerThreads[] | null {
+  const sdk = useSdk();
+  const [state, setState] = useState<ServerThreads[] | null>(null);
+  const running = useRef(false);
+  const load = useCallback(async () => {
+    if (running.current) return;
+    running.current = true;
+    try {
+      const { servers } = await callPeers(sdk, "servers_list", null, z.object({ servers: z.array(serverSchema) }));
+      const next = await Promise.all(
+        servers.map(async (server): Promise<ServerThreads> => {
+          if (!server.ok) return { server, threads: [], error: server.error };
+          try {
+            const { threads } = await callPeers(
+              sdk,
+              "threads_list",
+              { serverId: server.id },
+              z.object({ threads: z.array(threadSchema) }),
+            );
+            return { server, threads, error: null };
+          } catch (cause) {
+            return { server, threads: [], error: errorText(cause) };
+          }
+        }),
+      );
+      setState(next);
+    } catch {
+      // Peers is not installed, or not ready: list this computer only.
+      setState([]);
+    } finally {
+      running.current = false;
+    }
+  }, [sdk]);
+  useEffect(() => {
+    void load();
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, POLL_MS);
+    const onFocus = () => void load();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [load]);
+  return state;
+}
+
+interface CachedTarget {
+  target: PeerTarget | null;
+  /** The thread's updatedAt when this was read; a later one re-reads an incomplete target. */
+  version: number;
+}
+
+const targetCache = new Map<string, CachedTarget>();
+const targetLoading = new Set<string>();
+const targetListeners = new Set<() => void>();
+
+function needsLoad(id: string, version: number): boolean {
+  if (targetLoading.has(id)) return false;
+  const cached = targetCache.get(id);
+  if (cached === undefined) return true;
+  // Until the peer has created the thread its id is unknown; look again when
+  // the local thread changes.
+  const complete = cached.target !== null && cached.target.remoteThreadId !== null;
+  return !complete && version > cached.version;
+}
+
+/** Which peer thread each local Peers thread follows, and on which machine. */
+export function useThreadTargets(threads: readonly { id: string; version: number }[]): ReadonlyMap<string, PeerTarget> {
+  const sdk = useSdk();
+  const [revision, bump] = useReducer((count: number) => count + 1, 0);
+  useEffect(() => {
+    targetListeners.add(bump);
+    return () => {
+      targetListeners.delete(bump);
+    };
+  }, []);
+  const key = threads.map((thread) => `${thread.id}@${thread.version}`).join(",");
+  useEffect(() => {
+    const wanted =
+      key === ""
+        ? []
+        : key.split(",").map((entry) => {
+            const at = entry.lastIndexOf("@");
+            return { id: entry.slice(0, at), version: Number(entry.slice(at + 1)) || 0 };
+          });
+    const missing = wanted.filter(({ id, version }) => needsLoad(id, version));
+    if (missing.length === 0) return;
+    for (const { id } of missing) targetLoading.add(id);
+    callPeers(
+      sdk,
+      "thread_targets",
+      { threadIds: missing.map(({ id }) => id) },
+      z.object({ targets: z.record(z.string(), targetSchema.nullable()) }),
+    )
+      .then(({ targets }) => {
+        for (const { id, version } of missing) targetCache.set(id, { target: targets[id] ?? null, version });
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        for (const { id } of missing) targetLoading.delete(id);
+        for (const listener of targetListeners) listener();
+      });
+  }, [key, sdk]);
+  return useMemo(() => {
+    const map = new Map<string, PeerTarget>();
+    for (const [id, cached] of targetCache) if (cached.target !== null) map.set(id, cached.target);
+    return map;
+  }, [revision, key]);
+}
+
+/** Open a peer thread here as an ordinary thread (created on first open). */
+export async function openPeerThread(
+  sdk: Sdk,
+  server: { id: string; label: string },
+  thread: PeerThread,
+): Promise<string> {
+  const { threadId } = await callPeers(
+    sdk,
+    "thread_mirror",
+    { serverId: server.id, threadId: thread.id },
+    z.object({ threadId: z.string() }),
+  );
+  targetCache.set(threadId, {
+    target: { serverId: server.id, serverLabel: server.label, providerId: thread.providerId, remoteThreadId: thread.id },
+    version: Number.MAX_SAFE_INTEGER,
+  });
+  for (const listener of targetListeners) listener();
+  return threadId;
+}
