@@ -23,7 +23,7 @@
     "app": "./app.tsx"
   },
   "bbMarketplace": {
-    "category": "productivity"
+    "category": "thread-management"
   },
   "dependencies": {
     "@get-bb/plugin-sdk": "0.6.216",
