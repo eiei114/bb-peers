@@ -175,13 +175,15 @@ function runProcess(
   timeoutMs: number,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
-    // Detached on Windows so the machine service it starts is not tied to
-    // this plugin's process (and stopped with it).
+    // Not detached: on Windows a detached powershell.exe gets no console and
+    // exits 0 without running the script, so the installer never ran. The
+    // machine service still outlives bb: Node's job object lets the
+    // installer's own processes break away, and the installer starts the
+    // daemon detached and registers it to start at sign-in.
     const child = spawn(command, args, {
       env,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
-      detached: process.platform === "win32",
     });
     let last = "";
     const feed = (stream: NodeJS.ReadableStream | null) => {
