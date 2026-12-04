@@ -262,7 +262,16 @@ export default async function plugin(bb: BbPluginApi) {
     dir,
     changed: (serverId) => bb.realtime.publish(PEERS_CHANGED, { serverId, threadId: null } satisfies PeersChange),
     label: async (peer) => (await directoryOf(peer))?.label ?? hostOf(peer.url),
+    disconnected: (serverId) => {
+      watcher.drop(serverId);
+      forgetRoute(serverId);
+    },
   });
+
+  /** A peer's name without asking it, since one being disconnected may be asleep or gone. */
+  function knownLabel(peer: PeerCredential): string {
+    return directory.peek(peer.id)?.label ?? hostOf(peer.url);
+  }
 
   // ---- Routes -------------------------------------------------------------------
   // Learn how each peer can be reached (bb connect, Tailscale, its own domain)
@@ -314,6 +323,10 @@ export default async function plugin(bb: BbPluginApi) {
   bb.rpc.register(rpcContract, {
     ...connect.handlers,
     servers_list: async () => ({ servers: await listServers() }),
+    server_disconnect: async ({ serverId }) => {
+      const peer = await findPeer(serverId);
+      return connect.disconnect(peer, knownLabel(peer)).job;
+    },
     route_use: async ({ serverId, use }) => {
       await useRoute(serverId, use);
       return { ok: true };
@@ -546,12 +559,47 @@ export default async function plugin(bb: BbPluginApi) {
         summary: "Reach a peer server only one way, or by whichever answers",
         usage: "bb peers route <server> auto|tailscale|bb-connect",
       },
+      {
+        name: "disconnect",
+        summary: "Stop and remove the machine service this computer runs for a peer server",
+        usage: "bb peers disconnect <server> --yes [--json]",
+      },
     ],
     async run(argv) {
       const args = [...argv];
       const json = args.includes("--json");
       const [command, ...rest] = args.filter((arg) => arg !== "--json");
-      const usage = "Usage: bb peers servers [--json]\n       bb peers route <server> auto|tailscale|bb-connect";
+      const usage = [
+        "Usage: bb peers servers [--json]",
+        "       bb peers route <server> auto|tailscale|bb-connect",
+        "       bb peers disconnect <server> --yes [--json]",
+      ].join("\n");
+      if (command === "disconnect") {
+        const ref = rest.find((arg) => arg !== "--yes");
+        if (ref === undefined) return { exitCode: 1, stdout: usage };
+        try {
+          const peer = await findPeer(ref);
+          const label = knownLabel(peer);
+          if (!rest.includes("--yes")) {
+            return {
+              exitCode: 1,
+              stderr: `This stops and removes the machine service this computer runs for ${label} (${peer.id}) and deletes its folder in ${dir}, so ${label}'s threads no longer open here. Run again with --yes to go ahead.`,
+            };
+          }
+          const { job, done } = connect.disconnect(peer, label);
+          await done;
+          if (json) return { exitCode: job.state === "done" ? 0 : 1, stdout: JSON.stringify(job, null, 2) };
+          if (job.state === "done") {
+            return {
+              exitCode: 0,
+              stdout: `Disconnected from ${label}. ${label} still lists this computer under Settings → Machines; remove it there.`,
+            };
+          }
+          return { exitCode: 1, stderr: [job.error ?? "Could not disconnect", ...job.log.slice(-10)].join("\n") };
+        } catch (cause) {
+          return { exitCode: 1, stderr: errorText(cause) };
+        }
+      }
       if (command === "route") {
         const [ref, way] = rest;
         if (ref === undefined || way === undefined) return { exitCode: 1, stdout: usage };
@@ -644,6 +692,14 @@ class PeerWatcher {
 
   isLive(peerId: string): boolean {
     return this.connections.get(peerId)?.live === true;
+  }
+
+  /** Stop watching a peer this computer no longer connects to. */
+  drop(peerId: string): void {
+    const connection = this.connections.get(peerId);
+    if (connection !== undefined) this.close(connection);
+    this.connections.delete(peerId);
+    this.interest.delete(peerId);
   }
 
   /** Someone is looking at this peer's threads; keep its fallback polling on. */

@@ -76,4 +76,11 @@ export const zhCn: Catalog = {
   "Connect by": "连接方式",
   "Automatic (whichever answers)": "自动（使用能连上的）",
   "{route} only": "仅 {route}",
+  "Disconnect": "断开连接",
+  "Disconnect this computer from {name}?": "要断开这台电脑与 {name} 的连接吗？",
+  "This stops and removes the machine service this computer runs for {name}, so {name}'s threads no longer open here. Work already running on {name} keeps running.": "这会停止并删除这台电脑为 {name} 运行的机器服务，之后无法在这里打开 {name} 的会话。{name} 上正在进行的工作会继续运行。",
+  "If {name} also connected to this computer, that stays; disconnect it in Peers on {name}. This computer stays in {name}'s Settings → Machines, offline, until you remove it there.": "如果 {name} 也连接到了这台电脑，该连接会保留；请在 {name} 的 Peers 中断开。在你从 {name} 的 Settings → Machines 中删除之前，这台电脑会以离线状态保留在那里。",
+  "Stopping and removing the machine service for {name}": "停止并删除 {name} 的机器服务",
+  "Disconnected from {name}. You can remove this computer from {name}'s Settings → Machines.": "已断开与 {name} 的连接。你可以在 {name} 的 Settings → Machines 中删除这台电脑。",
+  "Before removing the Peers plugin, disconnect each computer here. Removing the plugin does not stop the machine services it installed.": "删除 Peers 插件前，请先在这里断开每台电脑的连接。删除插件不会停止它安装的机器服务。",
 };

@@ -76,6 +76,13 @@ export const MESSAGE_KEYS = [
   "Connect by",
   "Automatic (whichever answers)",
   "{route} only",
+  "Disconnect",
+  "Disconnect this computer from {name}?",
+  "This stops and removes the machine service this computer runs for {name}, so {name}'s threads no longer open here. Work already running on {name} keeps running.",
+  "If {name} also connected to this computer, that stays; disconnect it in Peers on {name}. This computer stays in {name}'s Settings → Machines, offline, until you remove it there.",
+  "Stopping and removing the machine service for {name}",
+  "Disconnected from {name}. You can remove this computer from {name}'s Settings → Machines.",
+  "Before removing the Peers plugin, disconnect each computer here. Removing the plugin does not stop the machine services it installed.",
 ] as const;
 
 export type MessageKey = (typeof MESSAGE_KEYS)[number];

@@ -76,4 +76,11 @@ export const zhTw: Catalog = {
   "Connect by": "連線方式",
   "Automatic (whichever answers)": "自動（使用能連上的）",
   "{route} only": "僅 {route}",
+  "Disconnect": "中斷連線",
+  "Disconnect this computer from {name}?": "要中斷這台電腦與 {name} 的連線嗎？",
+  "This stops and removes the machine service this computer runs for {name}, so {name}'s threads no longer open here. Work already running on {name} keeps running.": "這會停止並移除這台電腦為 {name} 執行的機器服務，之後無法在這裡開啟 {name} 的對話。{name} 上正在進行的工作會繼續執行。",
+  "If {name} also connected to this computer, that stays; disconnect it in Peers on {name}. This computer stays in {name}'s Settings → Machines, offline, until you remove it there.": "如果 {name} 也連線到這台電腦，該連線會保留；請在 {name} 的 Peers 中中斷。在你從 {name} 的 Settings → Machines 移除之前，這台電腦會以離線狀態留在那裡。",
+  "Stopping and removing the machine service for {name}": "停止並移除 {name} 的機器服務",
+  "Disconnected from {name}. You can remove this computer from {name}'s Settings → Machines.": "已中斷與 {name} 的連線。你可以在 {name} 的 Settings → Machines 中移除這台電腦。",
+  "Before removing the Peers plugin, disconnect each computer here. Removing the plugin does not stop the machine services it installed.": "移除 Peers 外掛前，請先在這裡中斷每台電腦的連線。移除外掛不會停止它安裝的機器服務。",
 };

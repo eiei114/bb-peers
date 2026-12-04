@@ -103,6 +103,27 @@ this computer. Peers takes only codes for an HTTPS address (bb connect and
 Tailscale both are) and sends this computer's key only over HTTPS, without
 following redirects.
 
+## Disconnecting
+
+**Disconnect** next to a computer on the Peers page (or
+`bb peers disconnect <server> --yes`) runs bb's installer the other way: it
+stops the machine service this computer runs for that computer, takes it out
+of start-up, and deletes its folder under `~/.bb-machines`, credentials
+included. On Windows it uses the copy of the installer in that folder; on
+macOS and Linux it uses the one this bb serves, so it works while the other
+computer is asleep or gone.
+
+Disconnecting is one way. If the other computer also connected to this one,
+disconnect it in Peers there. The other bb keeps this computer under
+Settings → Machines, offline, until you remove it there.
+
+Removing the Peers plugin does not stop the machine services it installed (bb
+does not tell a plugin it is being removed), so disconnect each computer
+first. To remove one by hand: on Windows run
+`node "%USERPROFILE%\.bb-machines\<server>\install-machine-windows.mjs" --uninstall --host-id <id>`;
+on macOS and Linux run bb's `install.sh --uninstall --host-id <id>`. The id is
+`hostId` in that folder's `auth.json`.
+
 ## Language
 
 Peers' pages are in English, Japanese, Simplified Chinese, Traditional
@@ -116,6 +137,7 @@ connection errors) stay as bb writes them.
 ```sh
 bb peers servers [--json]    # connected servers and whether they answer
 bb peers route <server> tailscale|bb-connect|auto   # reach one only one way, or either
+bb peers disconnect <server> --yes [--json]   # remove this computer's machine service for it
 ```
 
 A Peers thread is an ordinary thread, so agents read and message it with

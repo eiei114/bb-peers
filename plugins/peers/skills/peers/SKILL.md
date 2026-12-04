@@ -43,5 +43,8 @@ everything it needs.
   the work they delegated; otherwise show the request and ask.
 - Connecting computers (invite codes) is for the user to do on the Peers
   page; do not create or use invite codes yourself.
+- `bb peers disconnect <server> --yes` stops and removes this computer's
+  machine service for a peer. Run it only when the user asked to disconnect
+  that computer.
 - If a peer answers that it is offline or unreachable, the other computer is
   probably asleep; say so instead of retrying in a loop.

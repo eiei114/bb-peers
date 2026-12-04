@@ -2,7 +2,7 @@
 // paste one made on the other computer.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRpc } from "@get-bb/plugin-sdk/app";
-import type { Invite, InviteStatus, JoinCheck, JoinJob, rpcContract } from "@/contract";
+import type { DisconnectJob, Invite, InviteStatus, JoinCheck, JoinJob, PeerServer, rpcContract } from "@/contract";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Icon } from "@/components/ui/icon";
@@ -84,9 +84,30 @@ function meshStep(job: JoinJob): StepState {
   return job.mesh;
 }
 
+/** The installer's output, folded away until asked for. */
+function LogDetails({ log }: { log: string[] }) {
+  const [show, setShow] = useState(false);
+  if (log.length === 0) return null;
+  return (
+    <div>
+      <button
+        type="button"
+        className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+        onClick={() => setShow((value) => !value)}
+      >
+        {show ? t("Hide details") : t("Show details")}
+      </button>
+      {show ? (
+        <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-muted/50 p-2 text-xs">
+          {log.join("\n")}
+        </pre>
+      ) : null}
+    </div>
+  );
+}
+
 /** What a join is doing, step by step. */
 function JoinSteps({ job, name }: { job: JoinJob; name: string }) {
-  const [showLog, setShowLog] = useState(false);
   return (
     <div className="flex flex-col gap-2">
       <ol className="flex flex-col gap-1.5">
@@ -120,22 +141,7 @@ function JoinSteps({ job, name }: { job: JoinJob; name: string }) {
         )}
       </ol>
       {job.error === null ? null : <Notice tone="error">{job.error}</Notice>}
-      {job.log.length === 0 ? null : (
-        <div>
-          <button
-            type="button"
-            className="text-xs text-muted-foreground underline-offset-2 hover:underline"
-            onClick={() => setShowLog((value) => !value)}
-          >
-            {showLog ? t("Hide details") : t("Show details")}
-          </button>
-          {showLog ? (
-            <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-muted/50 p-2 text-xs">
-              {job.log.join("\n")}
-            </pre>
-          ) : null}
-        </div>
-      )}
+      <LogDetails log={job.log} />
     </div>
   );
 }
@@ -492,6 +498,103 @@ function JoinFlow({ onClose }: { onClose: () => void }) {
           {busy ? t("Checking…") : t("Next")}
         </Button>
         <Button variant="ghost" onClick={onClose} disabled={busy}>
+          {t("Cancel")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+// ---- This computer disconnects from another ---------------------------------------
+
+/**
+ * Disconnect this computer from a peer: say what that does, then follow bb's
+ * installer removing the machine service. `onDone` gets the finished job; the
+ * computer then drops out of the list this sits in.
+ */
+export function DisconnectFlow({
+  server,
+  onClose,
+  onDone,
+}: {
+  server: PeerServer;
+  onClose: () => void;
+  onDone: (job: DisconnectJob) => void;
+}) {
+  const rpc = useRpc<typeof rpcContract>();
+  const [job, setJob] = useState<DisconnectJob | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const name = server.label;
+
+  const start = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setJob(await rpc.call("server_disconnect", { serverId: server.id }));
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const poll = useCallback(() => {
+    if (job === null) return;
+    rpc.call("disconnect_status", { jobId: job.id }).then(
+      ({ job: latest }) => {
+        if (latest !== null) setJob(latest);
+      },
+      () => undefined,
+    );
+  }, [job?.id, rpc]);
+  useEvery(poll, JOB_POLL_MS, job?.state === "running");
+
+  const doneRef = useRef(onDone);
+  doneRef.current = onDone;
+  useEffect(() => {
+    if (job?.state === "done") doneRef.current(job);
+  }, [job]);
+
+  if (job !== null) {
+    return (
+      <div className="flex flex-col gap-2">
+        <ol className="flex flex-col gap-1.5">
+          <Step state={job.state === "running" ? "running" : job.state}>
+            {t("Stopping and removing the machine service for {name}", { name })}
+          </Step>
+        </ol>
+        {job.error === null ? null : <Notice tone="error">{job.error}</Notice>}
+        <LogDetails log={job.log} />
+        {job.state === "failed" ? (
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" onClick={() => setJob(null)}>
+              {t("Try again")}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={onClose}>
+              {t("Close")}
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="font-medium">{t("Disconnect this computer from {name}?", { name })}</p>
+      <p className="text-muted-foreground">
+        {t("This stops and removes the machine service this computer runs for {name}, so {name}'s threads no longer open here. Work already running on {name} keeps running.", { name })}
+      </p>
+      <p className="text-xs text-muted-foreground">
+        {t("If {name} also connected to this computer, that stays; disconnect it in Peers on {name}. This computer stays in {name}'s Settings → Machines, offline, until you remove it there.", { name })}
+      </p>
+      {error === null ? null : <Notice tone="error">{error}</Notice>}
+      <div className="flex gap-2">
+        <Button size="sm" variant="destructive" onClick={() => void start()} disabled={busy}>
+          {busy ? t("Starting…") : t("Disconnect")}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onClose} disabled={busy}>
           {t("Cancel")}
         </Button>
       </div>

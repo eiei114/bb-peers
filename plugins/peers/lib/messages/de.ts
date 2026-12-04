@@ -76,4 +76,11 @@ export const de: Catalog = {
   "Connect by": "Verbinden über",
   "Automatic (whichever answers)": "Automatisch (was antwortet)",
   "{route} only": "Nur {route}",
+  "Disconnect": "Trennen",
+  "Disconnect this computer from {name}?": "Diesen Computer von {name} trennen?",
+  "This stops and removes the machine service this computer runs for {name}, so {name}'s threads no longer open here. Work already running on {name} keeps running.": "Dadurch wird der Maschinendienst, den dieser Computer für {name} ausführt, gestoppt und entfernt; die Threads von {name} öffnen sich hier dann nicht mehr. Arbeit, die auf {name} bereits läuft, läuft weiter.",
+  "If {name} also connected to this computer, that stays; disconnect it in Peers on {name}. This computer stays in {name}'s Settings → Machines, offline, until you remove it there.": "Falls sich {name} auch mit diesem Computer verbunden hat, bleibt diese Verbindung bestehen; trenne sie in Peers auf {name}. Dieser Computer bleibt offline in Settings → Machines auf {name}, bis du ihn dort entfernst.",
+  "Stopping and removing the machine service for {name}": "Maschinendienst für {name} wird gestoppt und entfernt",
+  "Disconnected from {name}. You can remove this computer from {name}'s Settings → Machines.": "Von {name} getrennt. Du kannst diesen Computer in Settings → Machines auf {name} entfernen.",
+  "Before removing the Peers plugin, disconnect each computer here. Removing the plugin does not stop the machine services it installed.": "Trenne hier jeden Computer, bevor du das Peers-Plugin entfernst. Das Entfernen des Plugins stoppt die installierten Maschinendienste nicht.",
 };

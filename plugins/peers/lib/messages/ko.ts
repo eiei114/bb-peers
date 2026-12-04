@@ -76,4 +76,11 @@ export const ko: Catalog = {
   "Connect by": "연결 방법",
   "Automatic (whichever answers)": "자동 (응답하는 쪽)",
   "{route} only": "{route}만",
+  "Disconnect": "연결 해제",
+  "Disconnect this computer from {name}?": "이 컴퓨터와 {name}의 연결을 해제할까요?",
+  "This stops and removes the machine service this computer runs for {name}, so {name}'s threads no longer open here. Work already running on {name} keeps running.": "이 컴퓨터에서 {name}용으로 실행 중인 머신 서비스를 중지하고 삭제합니다. 이후 {name}의 스레드는 여기서 열 수 없습니다. {name}에서 이미 실행 중인 작업은 계속 실행됩니다.",
+  "If {name} also connected to this computer, that stays; disconnect it in Peers on {name}. This computer stays in {name}'s Settings → Machines, offline, until you remove it there.": "{name}도 이 컴퓨터에 연결되어 있다면 그 연결은 남습니다. {name}의 Peers에서 해제하세요. 이 컴퓨터는 {name}의 Settings → Machines에서 삭제할 때까지 오프라인 상태로 남습니다.",
+  "Stopping and removing the machine service for {name}": "{name}용 머신 서비스 중지 및 삭제",
+  "Disconnected from {name}. You can remove this computer from {name}'s Settings → Machines.": "{name}와(과)의 연결을 해제했습니다. {name}의 Settings → Machines에서 이 컴퓨터를 삭제할 수 있습니다.",
+  "Before removing the Peers plugin, disconnect each computer here. Removing the plugin does not stop the machine services it installed.": "Peers 플러그인을 삭제하기 전에 여기서 각 컴퓨터의 연결을 해제하세요. 플러그인을 삭제해도 설치한 머신 서비스는 멈추지 않습니다.",
 };

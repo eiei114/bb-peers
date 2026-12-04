@@ -76,4 +76,11 @@ export const ja: Catalog = {
   "Connect by": "接続経路",
   "Automatic (whichever answers)": "自動（つながる方）",
   "{route} only": "{route} のみ",
+  "Disconnect": "接続を解除",
+  "Disconnect this computer from {name}?": "この PC から {name} への接続を解除しますか？",
+  "This stops and removes the machine service this computer runs for {name}, so {name}'s threads no longer open here. Work already running on {name} keeps running.": "この PC で動いている {name} 用のマシンサービスを止めて削除します。{name} のスレッドはここから開けなくなります。{name} で実行中の作業はそのまま続きます。",
+  "If {name} also connected to this computer, that stays; disconnect it in Peers on {name}. This computer stays in {name}'s Settings → Machines, offline, until you remove it there.": "{name} からこの PC へも接続している場合、その接続は残ります。解除するときは {name} の Peers で行ってください。この PC は、{name} の 設定 → Machines から削除するまで、オフラインのまま一覧に残ります。",
+  "Stopping and removing the machine service for {name}": "{name} 用のマシンサービスを止めて削除",
+  "Disconnected from {name}. You can remove this computer from {name}'s Settings → Machines.": "{name} との接続を解除しました。{name} の 設定 → Machines から、この PC を削除できます。",
+  "Before removing the Peers plugin, disconnect each computer here. Removing the plugin does not stop the machine services it installed.": "Peers を削除する前に、ここで各 PC の接続を解除してください。プラグインを削除しても、入れたマシンサービスは止まりません。",
 };

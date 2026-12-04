@@ -13,7 +13,7 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import { PEERS_PROVIDER_ID } from "./bridge/target";
 import type { PeerServer, RemoteThread, ThreadTarget, rpcContract } from "./contract";
-import { ConnectCard } from "@/components/peers/connect";
+import { ConnectCard, DisconnectFlow } from "@/components/peers/connect";
 import { usePeerThreads, useThreadTargets } from "@/components/peers/data";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -231,6 +231,10 @@ function PeersPage() {
   const rpc = useRpc<typeof rpcContract>();
   const [servers, setServers] = useState<PeerServer[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** The computer whose disconnect is being confirmed or run. */
+  const [leaving, setLeaving] = useState<string | null>(null);
+  /** The computer just disconnected, until the page is left. */
+  const [left, setLeft] = useState<string | null>(null);
   const load = useCallback(async () => {
     try {
       setServers((await rpc.call("servers_list", null)).servers);
@@ -252,6 +256,9 @@ function PeersPage() {
           {t("Connect this bb to the bb on your other computers. Their threads open here as ordinary threads and keep running on their own computer. To start one, pick the Peers agent in the composer.")}
         </p>
         {error === null ? null : <Notice tone="error">{error}</Notice>}
+        {left === null ? null : (
+          <Notice>{t("Disconnected from {name}. You can remove this computer from {name}'s Settings → Machines.", { name: left })}</Notice>
+        )}
         {servers === null || servers.length === 0 ? null : (
           <section className="flex flex-col gap-2">
             <h2 className="font-medium">{t("Connected computers")}</h2>
@@ -278,11 +285,32 @@ function PeersPage() {
                         </a>
                       </Button>
                     ) : null}
+                    {leaving === server.id ? null : (
+                      <Button variant="ghost" size="sm" onClick={() => setLeaving(server.id)}>
+                        {t("Disconnect")}
+                      </Button>
+                    )}
                   </div>
                   {server.routes.length > 1 || server.use !== null ? <RouteChoice server={server} onChanged={reload} /> : null}
+                  {leaving === server.id ? (
+                    <div className="mt-1 rounded-md border border-border px-3 py-2">
+                      <DisconnectFlow
+                        server={server}
+                        onClose={() => setLeaving(null)}
+                        onDone={(job) => {
+                          setLeaving(null);
+                          setLeft(job.serverLabel);
+                          reload();
+                        }}
+                      />
+                    </div>
+                  ) : null}
                 </li>
               ))}
             </ul>
+            <p className="text-xs text-muted-foreground">
+              {t("Before removing the Peers plugin, disconnect each computer here. Removing the plugin does not stop the machine services it installed.")}
+            </p>
           </section>
         )}
         <ConnectCard highlight={servers !== null && servers.length === 0} />

@@ -15,6 +15,9 @@ computer it belongs to.
   it.
 - Each Peers thread shows which computer it runs on, in the thread list and
   above the composer.
+- **Disconnect** a computer on the Peers page: bb's installer stops and
+  removes the machine service this computer runs for it. Do this before
+  removing the plugin, which does not stop those services itself.
 
 ## How it works
 

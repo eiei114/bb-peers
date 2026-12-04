@@ -6,14 +6,16 @@
 // same way, so each sees the other's threads. And when it asks for that too,
 // the joined server introduces this computer to the other computers it is
 // connected to, so three or more computers connect to each other in one go.
+// Disconnecting runs the same installer the other way: it stops the machine
+// service this computer runs for a server and deletes that server's folder.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import type { Invite, InviteStatus, JoinCheck, JoinJob } from "./contract";
+import type { DisconnectJob, Invite, InviteStatus, JoinCheck, JoinJob } from "./contract";
 import { asArray, hostOf, remoteRequest, type PeerCredential } from "./remote";
 import { normalizeUrl } from "./routes";
 import { findTool } from "./lib/find-tool";
@@ -30,6 +32,9 @@ const BACK_TIMEOUT_MS = 25 * 60_000;
 const BACK_GRACE_MS = 30 * 60_000;
 const SWEEP_MS = 60_000;
 const LOG_LINES = 40;
+const UNINSTALL_TIMEOUT_MS = 3 * 60_000;
+/** The copy of itself bb's Windows installer keeps in each machine folder. */
+const WINDOWS_INSTALLER = "install-machine-windows.mjs";
 
 interface InvitePayload {
   /** The inviting server's address. */
@@ -143,9 +148,19 @@ function parseEnrollment(windowsCommand: string): { credential: string; serverUr
 
 // ---- Running bb's machine installer -------------------------------------------
 
-/** PATH for the installer: it needs node and npm, which bb's own processes may not see. */
+/**
+ * The environment for the installer: none of this bb's own settings, and a
+ * PATH with node and npm, which bb's own processes may not see.
+ */
 function installerEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
+  // bb starts its server with BB_DATA_DIR (its own folder, ~/.bb), its ports
+  // and similar. The installer takes BB_DATA_DIR as the folder to install
+  // into, so it found this bb's own machine there and stopped; and the
+  // machine service it starts would inherit the rest. It sets what it needs.
+  for (const name of Object.keys(env)) {
+    if (name.toUpperCase().startsWith("BB_")) delete env[name];
+  }
   const dirs: string[] = [];
   if (/^node(\.exe)?$/iu.test(basename(process.execPath))) dirs.push(dirname(process.execPath));
   for (const tool of ["node", "npm"]) {
@@ -173,6 +188,7 @@ function runProcess(
   env: NodeJS.ProcessEnv,
   onLine: (line: string) => void,
   timeoutMs: number,
+  cwd?: string,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     // Not detached: on Windows a detached powershell.exe gets no console and
@@ -184,6 +200,7 @@ function runProcess(
       env,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
+      ...(cwd === undefined ? {} : { cwd }),
     });
     let last = "";
     const feed = (stream: NodeJS.ReadableStream | null) => {
@@ -271,6 +288,94 @@ async function runInstaller(invite: InvitePayload, onLine: (line: string) => voi
   }
 }
 
+// ---- Removing a machine service again ------------------------------------------
+
+/** The node that runs bb's Windows installer. */
+function nodeBinary(env: NodeJS.ProcessEnv): string {
+  if (/^node(\.exe)?$/iu.test(basename(process.execPath))) return process.execPath;
+  return findTool("node", env) ?? "node";
+}
+
+/** The machine id bb's installer recorded in a joined server's folder. */
+async function machineIdIn(dataDir: string): Promise<string> {
+  for (const file of ["auth.json", "machine-service.json"]) {
+    try {
+      const value = JSON.parse(await readFile(join(dataDir, file), "utf8")) as { hostId?: unknown } | null;
+      if (typeof value?.hostId === "string" && /^[A-Za-z0-9_-]+$/u.test(value.hostId)) return value.hostId;
+    } catch {
+      // try the next file
+    }
+  }
+  throw new Error(`${dataDir} records no machine id, so Peers cannot tell which machine service to remove`);
+}
+
+/**
+ * Stop and remove the machine service this computer runs for a joined
+ * server, with bb's own installer: it stops the daemon, takes it out of
+ * start-up, and deletes the server's folder (its credentials included).
+ */
+async function runUninstall(
+  bb: BbPluginApi,
+  dataDir: string,
+  hostId: string,
+  onLine: (line: string) => void,
+): Promise<void> {
+  const work = await mkdtemp(join(tmpdir(), "bb-peers-leave-"));
+  const env = installerEnv();
+  const args = ["--uninstall", "--host-id", hostId, "--data-dir", dataDir];
+  try {
+    if (process.platform === "win32") {
+      // Run the copy the installer left in the folder from outside it, since
+      // the folder is what gets deleted.
+      const source = join(dataDir, WINDOWS_INSTALLER);
+      if (!existsSync(source)) {
+        throw new Error(`bb's installer is not in ${dataDir}, so Peers cannot stop that machine service`);
+      }
+      const copy = join(work, WINDOWS_INSTALLER);
+      await copyFile(source, copy);
+      onLine("Stopping and removing the machine service");
+      await runProcess(nodeBinary(env), [copy, ...args], env, onLine, UNINSTALL_TIMEOUT_MS, work);
+    } else {
+      // macOS and Linux keep no copy, but this bb serves the same installer,
+      // so this works while the other computer is asleep or gone.
+      let response: Response;
+      try {
+        response = await fetch(new URL("/install.sh", `${bb.server.loopbackBaseUrl}/`), {
+          headers: { "user-agent": USER_AGENT },
+          signal: AbortSignal.timeout(30_000),
+        });
+      } catch (cause) {
+        throw new Error(`Could not get bb's installer from this bb: ${errorText(cause)}`);
+      }
+      if (!response.ok) throw new Error(`This bb did not hand out its installer (HTTP ${response.status})`);
+      const file = join(work, "install.sh");
+      await writeFile(file, await response.text(), { mode: 0o600 });
+      onLine("Stopping and removing the machine service");
+      await runProcess(loginShell(), ["-l", "-c", 'exec /bin/sh "$0" "$@"', file, ...args], env, onLine, UNINSTALL_TIMEOUT_MS, work);
+    }
+  } finally {
+    await rm(work, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/** Remove the machine service this computer runs for a joined server, and check its folder went with it. */
+async function uninstallPeer(
+  bb: BbPluginApi,
+  dir: string,
+  peer: PeerCredential,
+  onLine: (line: string) => void,
+): Promise<void> {
+  const dataDir = join(dir, peer.id);
+  const hostId = await machineIdIn(dataDir);
+  onLine(`Removing machine ${hostId} for ${hostOf(peer.url)} from this computer`);
+  await runUninstall(bb, dataDir, hostId, onLine);
+  if (existsSync(dataDir)) {
+    throw new Error(
+      `The installer finished, but ${dataDir} is still there. If no machine service for ${hostOf(peer.url)} runs here any more, delete that folder.`,
+    );
+  }
+}
+
 // ---- Invites, joining, and joining back ------------------------------------------
 
 export interface ConnectDeps {
@@ -282,10 +387,15 @@ export interface ConnectDeps {
   changed: (serverId: string) => void;
   /** A joined server's machine name, for messages. */
   label: (peer: PeerCredential) => Promise<string>;
+  /** This computer no longer connects to that server: stop watching it. */
+  disconnected: (serverId: string) => void;
 }
 
 export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
   const jobs = new Map<string, JoinJob>();
+  const disconnectJobs = new Map<string, DisconnectJob>();
+  /** The running disconnect for each server, so a second request follows it. */
+  const disconnecting = new Map<string, { job: DisconnectJob; done: Promise<void> }>();
 
   async function self(): Promise<{ hostId: string | null; name: string }> {
     try {
@@ -489,7 +599,7 @@ export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
     };
   }
 
-  function log(job: JoinJob, line: string): void {
+  function log(job: { log: string[] }, line: string): void {
     job.log.push(line);
     if (job.log.length > LOG_LINES) job.log.splice(0, job.log.length - LOG_LINES);
   }
@@ -729,7 +839,50 @@ export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
     return { invites };
   }
 
+  // ---- Disconnecting ------------------------------------------------------------
+
+  async function runDisconnect(job: DisconnectJob, peer: PeerCredential): Promise<void> {
+    try {
+      await uninstallPeer(bb, deps.dir, peer, (line) => log(job, line));
+      job.state = "done";
+      deps.disconnected(peer.id);
+    } catch (cause) {
+      job.state = "failed";
+      job.error = errorText(cause);
+    } finally {
+      disconnecting.delete(peer.id);
+      deps.changed(peer.id);
+    }
+  }
+
+  /**
+   * Stop and remove the machine service this computer runs for a peer, in
+   * the background. A disconnect already running for it is followed instead.
+   */
+  function disconnect(peer: PeerCredential, label: string): { job: DisconnectJob; done: Promise<void> } {
+    const running = disconnecting.get(peer.id);
+    if (running !== undefined) return running;
+    const joining = [...jobs.values()].some(
+      (job) => job.state === "running" && normalizeUrl(job.serverUrl) === normalizeUrl(peer.url),
+    );
+    if (joining) throw new Error(`This computer is still connecting to ${label}. Wait for that to finish first.`);
+    const job: DisconnectJob = {
+      id: `leave_${randomBytes(8).toString("hex")}`,
+      serverId: peer.id,
+      serverLabel: label,
+      state: "running",
+      error: null,
+      log: [],
+    };
+    disconnectJobs.set(job.id, job);
+    const entry = { job, done: Promise.resolve() };
+    disconnecting.set(peer.id, entry);
+    entry.done = runDisconnect(job, peer);
+    return entry;
+  }
+
   return {
+    disconnect,
     handlers: {
       invite_create: ({ connectBack, mesh }: { connectBack: boolean; mesh?: boolean }) =>
         createInvite(connectBack, mesh === true),
@@ -738,6 +891,7 @@ export function createConnect(bb: BbPluginApi, deps: ConnectDeps) {
       join_check: ({ code }: { code: string }) => checkJoin(code),
       join_start: ({ code }: { code: string }) => join(code),
       join_status: async ({ jobId }: { jobId: string }) => ({ job: jobs.get(jobId) ?? null }),
+      disconnect_status: async ({ jobId }: { jobId: string }) => ({ job: disconnectJobs.get(jobId) ?? null }),
       peer_join: ({ code, token }: { code: string; token: string }) => peerJoin(code, token),
       peer_introduce: ({ token, serverId: caller }: { token: string; serverId: string | null }) =>
         introduce(token, caller),

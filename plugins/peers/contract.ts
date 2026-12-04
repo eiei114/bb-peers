@@ -159,6 +159,18 @@ export const joinCheckSchema = z.object({
 });
 export type JoinCheck = z.infer<typeof joinCheckSchema>;
 
+/** Progress of disconnecting this computer from a peer: bb's installer removing the machine service here. */
+export const disconnectJobSchema = z.object({
+  id: z.string(),
+  serverId: z.string(),
+  serverLabel: z.string(),
+  state: z.enum(["running", "done", "failed"]),
+  error: z.string().nullable(),
+  /** The installer's last lines, for when something goes wrong. */
+  log: z.array(z.string()),
+});
+export type DisconnectJob = z.infer<typeof disconnectJobSchema>;
+
 const codeInput = z.object({ code: z.string().min(1).max(8_000) });
 
 export const rpcContract = defineRpcContract({
@@ -209,6 +221,18 @@ export const rpcContract = defineRpcContract({
   servers_list: {
     input: z.null(),
     output: z.object({ servers: z.array(peerServerSchema) }),
+  },
+  /**
+   * Stop and remove the machine service this computer runs for a peer, so
+   * this computer no longer connects to it. Follow it with disconnect_status.
+   */
+  server_disconnect: {
+    input: serverRef,
+    output: disconnectJobSchema,
+  },
+  disconnect_status: {
+    input: z.object({ jobId: z.string().min(1) }),
+    output: z.object({ job: disconnectJobSchema.nullable() }),
   },
   /** Reach a peer only one way (a route kind it has), or null to use whichever answers. */
   route_use: {
