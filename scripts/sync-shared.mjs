@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const PLUGINS = ["peers", "peers-line"];
+const PLUGINS = ["peers", "peers-line", "peers-plugin-sync"];
 const check = process.argv.includes("--check");
 
 const sources = readdirSync(join(root, "shared")).filter((name) => name.endsWith(".ts"));

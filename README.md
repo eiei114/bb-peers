@@ -7,6 +7,7 @@ on your computers together.
 | --- | --- |
 | [Peers](plugins/peers) | Connects the bb on your computers with an invite code, two or more at a time, over bb connect, Tailscale or both. Their threads open here as ordinary threads and keep running on their own computer; the Peers agent starts new ones there. |
 | [Peers Line](plugins/peers-line) | A sidebar thread list with every computer's threads in one list, with sections for working, snoozed and settled threads. Works without Peers, for this computer's threads. |
+| [Peers Plugin Sync](plugins/peers-plugin-sync) | Brings the plugins of the bb on your other computers in line with this one's: the same plugins, at the same version, each on or off as it is here. Folder plugins go over as their files; Git and npm plugins by their source. Needs Peers. |
 
 Each is a separate plugin with its own version; install the ones you want.
 
@@ -22,16 +23,18 @@ From this repository:
 ```sh
 bb plugin install git:https://github.com/eiei114/bb-peers --plugin peers
 bb plugin install ./plugins/peers-line      # from a checkout
+bb plugin install git:https://github.com/eiei114/bb-peers@^0.1.0 --tag-prefix peers-plugin-sync/ --plugin peers-plugin-sync
 ```
 
 ## Layout
 
 ```
-.bb/plugins.json     the plugins bb finds here
-plugins/peers/       Peers
-plugins/peers-line/  Peers Line
-shared/              code both plugins use (language detection, i18n)
-scripts/             sync-shared.mjs
+.bb/plugins.json            the plugins bb finds here
+plugins/peers/              Peers
+plugins/peers-line/         Peers Line
+plugins/peers-plugin-sync/  Peers Plugin Sync
+shared/                     code the plugins share (language detection, i18n)
+scripts/                    sync-shared.mjs
 ```
 
 Each plugin directory is a complete plugin with its own `package.json`,
@@ -61,6 +64,6 @@ after each build.
 ## Releases
 
 Each plugin is tagged on its own, with its directory name as the prefix:
-`peers/v1.2.3`, `peers-line/v1.2.3`.
+`peers/v1.2.3`, `peers-line/v1.2.3`, `peers-plugin-sync/v1.2.3`.
 
 MIT License.

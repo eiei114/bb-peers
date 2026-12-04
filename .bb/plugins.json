@@ -4,6 +4,7 @@
   "name": "peers",
   "plugins": [
     { "name": "peers", "source": "./plugins/peers" },
-    { "name": "peers-line", "source": "./plugins/peers-line" }
+    { "name": "peers-line", "source": "./plugins/peers-line" },
+    { "name": "peers-plugin-sync", "source": "./plugins/peers-plugin-sync" }
   ]
 }

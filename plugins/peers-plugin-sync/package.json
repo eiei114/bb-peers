@@ -1,0 +1,53 @@
+{
+  "name": "bb-plugin-peers-plugin-sync",
+  "version": "0.1.0",
+  "type": "module",
+  "keywords": [
+    "bb-plugin",
+    "bb",
+    "plugins",
+    "sync",
+    "peers"
+  ],
+  "engines": {
+    "bb": ">=0.51",
+    "bbPluginSdk": ">=0.6.216"
+  },
+  "bb": {
+    "name": "Peers Plugin Sync",
+    "description": "Bring the plugins of the bb on your other computers connected through Peers in line with this one's: a plugin from a folder goes over as its files, one from Git or npm by the same source, and each is on or off as it is here.",
+    "branding": {
+      "icon": "./assets/icon.svg"
+    },
+    "server": "./server.ts",
+    "app": "./app.tsx"
+  },
+  "bbMarketplace": {
+    "category": "cloud-and-remote"
+  },
+  "dependencies": {
+    "@get-bb/plugin-sdk": "0.6.216",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "tailwind-merge": "^3.7.0",
+    "typescript": "^5.7.0"
+  },
+  "description": "Bring the plugins of the bb on your other computers connected through Peers in line with this one's.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/eiei114/bb-peers.git",
+    "directory": "plugins/peers-plugin-sync"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "bb plugin build",
+    "test": "node --test lib/*.test.ts"
+  }
+}

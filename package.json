@@ -1,12 +1,12 @@
 {
   "name": "bb-peers",
   "private": true,
-  "description": "The Peers family of bb plugins: Peers connects the bb on your computers, Peers Line lists every computer's threads in the sidebar.",
+  "description": "The Peers family of bb plugins: Peers connects the bb on your computers, Peers Line lists every computer's threads in the sidebar, Peers Plugin Sync brings the others' plugins in line with this bb's.",
   "license": "MIT",
   "scripts": {
-    "setup": "npm --prefix plugins/peers ci && npm --prefix plugins/peers-line ci",
+    "setup": "npm --prefix plugins/peers ci && npm --prefix plugins/peers-line ci && npm --prefix plugins/peers-plugin-sync ci",
     "sync-shared": "node scripts/sync-shared.mjs",
-    "typecheck": "node scripts/sync-shared.mjs --check && npm --prefix plugins/peers run typecheck && npm --prefix plugins/peers-line run typecheck",
-    "build": "node scripts/sync-shared.mjs --check && npm --prefix plugins/peers run build && npm --prefix plugins/peers-line run build"
+    "typecheck": "node scripts/sync-shared.mjs --check && npm --prefix plugins/peers run typecheck && npm --prefix plugins/peers-line run typecheck && npm --prefix plugins/peers-plugin-sync run typecheck",
+    "build": "node scripts/sync-shared.mjs --check && npm --prefix plugins/peers run build && npm --prefix plugins/peers-line run build && npm --prefix plugins/peers-plugin-sync run build"
   }
 }
