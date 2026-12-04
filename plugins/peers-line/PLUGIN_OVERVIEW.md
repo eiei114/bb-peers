@@ -12,9 +12,9 @@ machine and agent) and every machine's threads in one list, newest first.
   coming back up when they finish.
 - Hover a row to settle it (bb's archive, on the computer it lives on) or
   snooze it until later; settled and snoozed threads fold away at the bottom.
-- A thread you leave after reading what it finished settles on its own (a
-  setting turns this off), unless something it started still runs in the
-  background.
+- Threads settle when you settle them. A setting (off by default) settles a
+  thread you leave after reading what it finished, unless something it
+  started still runs in the background.
 - A settled thread that starts working again on its own, or answers, comes
   back out of Settled.
 - A settled thread opens ready for a message; sending one brings it back to

@@ -7,8 +7,9 @@
 // since bb takes no messages in an archived thread, and the list keeps it
 // where it was. A message or an answer takes it out of there; leaving it
 // untouched archives it again. Leaving a thread that finished and was read
-// settles it, when automatic settling is on; one with work still running in
-// the background (agents, commands, workflows) is not finished.
+// settles it, when automatic settling is on (it is off by default: an answer
+// read can still wait for a reply or a go-ahead); one with work still running
+// in the background (agents, commands, workflows) is not finished.
 //
 // A settled thread that starts working again on its own (a background task
 // finished and woke its agent) or answers is unarchived, so it comes back to
@@ -44,8 +45,9 @@ const autoSettleSetting = {
   type: "boolean" as const,
   label: "Settle finished threads",
   description:
-    "Move a thread to Settled when you leave it after reading what it finished and nothing it started runs in the background. A message to it, or its next answer, brings it back.",
-  default: true,
+    "Move a thread to Settled when you leave it after reading what it finished and nothing it started runs in the background. A message to it, or its next answer, brings it back. Off by default: an answer you have read can still be waiting for your reply or go-ahead.",
+  // Off: leaving a thread after reading it does not say you are done with it.
+  default: false,
 };
 
 type Target = Snooze["target"];

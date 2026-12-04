@@ -31,12 +31,15 @@ The list has five parts, top to bottom:
   done on the computer the thread lives on, so every computer sees it
   settled. Hover a settled row → **Un-settle** to bring it back.
 
-A thread settles on its own when you leave it after reading what it
-finished: it is not working, has nothing running in the background (agents,
-commands or workflows it started), needs nothing from you, and its latest
-answer was read. One you un-settled or that woke from a snooze stays until it
-answers again, and a pinned one stays until you unpin it. To turn this off: Settings → Plugins → Peers Line → Settle
-finished threads.
+A thread settles when you settle it. To have threads settle on their own,
+turn on Settings → Plugins → Peers Line → Settle finished threads: a thread
+then settles when you leave it after reading what it finished, when it is
+not working, has nothing running in the background (agents, commands or
+workflows it started), needs nothing from you, and its latest answer was
+read. It is off by default, since an answer you have read can still be
+waiting for your reply or go-ahead. One you un-settled or that woke from a
+snooze stays until it answers again, and a pinned one stays until you unpin
+it.
 
 A settled thread that starts working again on its own (a background task it
 started finished and woke its agent) or answers comes back out of Settled, so
