@@ -36,5 +36,8 @@ export const de: Messages = {
   custom: "Benutzerdefiniert…",
   noWake: "Bis zum manuellen Wecken",
   more: "Mehr anzeigen",
+  pinned: "Angeheftet",
+  unpin: "Loslösen",
+  unpinThread: "Thread loslösen",
   actionFailed: "Dieser Thread konnte nicht aktualisiert werden",
 };

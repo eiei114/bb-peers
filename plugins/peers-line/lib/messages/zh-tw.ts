@@ -36,5 +36,8 @@ export const zhTw: Messages = {
   custom: "自訂…",
   noWake: "直到手動喚醒",
   more: "顯示更多",
+  pinned: "已釘選",
+  unpin: "取消釘選",
+  unpinThread: "取消釘選此對話",
   actionFailed: "無法更新此對話",
 };

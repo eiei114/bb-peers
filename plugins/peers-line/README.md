@@ -12,8 +12,13 @@ machine's threads in one list, newest first:
 Each row shows the project, the title, the machine and the agent, plus
 "needs input", "working" or how long ago it last answered.
 
-The list has four parts, top to bottom:
+The list has five parts, top to bottom:
 
+- **Pinned**: threads pinned here (bb's Pin, in a row's right-click menu)
+  stay at the very top, in bb's pin order, until you unpin them, whatever
+  they are doing. A pinned thread cannot be settled or snoozed: hover it →
+  **Unpin**. One settled elsewhere (bb's own Archive, the other computer)
+  comes back.
 - **The threads that want you**: finished, needing input or failed, ordered
   by when they last answered or needed you (reading one does not move it).
 - **Working**: threads whose agent is running. When the run ends the thread
@@ -25,6 +30,18 @@ The list has four parts, top to bottom:
 - **Settled** (folded): hover a row → **Settle**. Settling is bb's archive,
   done on the computer the thread lives on, so every computer sees it
   settled. Hover a settled row → **Un-settle** to bring it back.
+
+A thread settles on its own when you leave it after reading what it
+finished: it is not working, needs nothing from you, and its latest answer
+was read. One you un-settled or that woke from a snooze stays until it
+answers again, and a pinned one stays until you unpin it. To turn this off: Settings → Plugins → Peers Line → Settle
+finished threads.
+
+A settled or snoozed thread opens with its composer, ready for a message.
+While it is open, Peers Line unarchives it (bb takes no messages in an
+archived thread) and keeps it listed where it was. Send a message and it
+goes back to the top of the list; leave it untouched and it is settled (or
+snoozed) again.
 
 In place of the time, a row shows what its thread is doing: **Input**,
 **Working**, **Waiting**, **Failed**, **Done** (finished and not yet read) or

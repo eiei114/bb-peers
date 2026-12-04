@@ -36,5 +36,8 @@ export const ja: Messages = {
   custom: "カスタム…",
   noWake: "手動で起こすまで",
   more: "さらに表示",
+  pinned: "ピン留め中",
+  unpin: "ピン留めを外す",
+  unpinThread: "スレッドのピン留めを外す",
   actionFailed: "スレッドを更新できませんでした",
 };

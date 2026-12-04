@@ -36,6 +36,9 @@ export const en = {
   custom: "Custom…",
   noWake: "Until woken by hand",
   more: "Show more",
+  pinned: "Pinned",
+  unpin: "Unpin",
+  unpinThread: "Unpin thread",
   actionFailed: "Could not update this thread",
 };
 

@@ -7,10 +7,15 @@ machine and agent) and every machine's threads in one list, newest first.
   bb servers it is connected to, in one list.
 - Each row shows the project, the title, the machine and the agent, and
   whether the thread needs input, is working, or how long ago it answered.
-- The threads that want you at the top, newest first; working threads
-  below, coming back to the top when they finish.
+- Pinned threads at the very top until unpinned; they are never settled.
+- The threads that want you next, newest first; working threads below,
+  coming back up when they finish.
 - Hover a row to settle it (bb's archive, on the computer it lives on) or
   snooze it until later; settled and snoozed threads fold away at the bottom.
+- A thread you leave after reading what it finished settles on its own (a
+  setting turns this off).
+- A settled thread opens ready for a message; sending one brings it back to
+  the top, leaving it untouched keeps it settled.
 - Click a peer's thread to open it here as an ordinary thread.
 
 ## How it works
@@ -20,7 +25,9 @@ Peers plugin is installed, it asks Peers for the other servers' threads every
 few seconds and when the window regains focus. No credentials pass through
 this plugin. A snooze archives the thread and this plugin's backend
 unarchives it at the chosen time, so the computer that snoozed it has to be
-on then.
+on then. A header row that draws nothing tells the backend which threads are
+open: an open settled thread is unarchived until you leave it, and a finished
+one you leave is archived.
 
 ## Limits
 

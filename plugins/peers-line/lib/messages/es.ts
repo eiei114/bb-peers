@@ -36,5 +36,8 @@ export const es: Messages = {
   custom: "Personalizado…",
   noWake: "Hasta reactivarlo a mano",
   more: "Mostrar más",
+  pinned: "Fijado",
+  unpin: "Desfijar",
+  unpinThread: "Desfijar el hilo",
   actionFailed: "No se pudo actualizar este hilo",
 };

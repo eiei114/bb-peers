@@ -1,9 +1,9 @@
 // The sidebar's thread list with every machine in it: this computer's threads
 // and, with the Peers plugin, its peers'. Each row shows the project, the
-// title, the machine and the agent. The list has sections: the threads that
-// want you at the top, newest first; the ones working below; then the ones
-// snoozed and settled (archived), folded. A peer thread opens as an ordinary
-// thread here.
+// title, the machine and the agent. The list has sections: pinned threads
+// first, until unpinned; then the threads that want you, newest first; the
+// ones working below; then the ones snoozed and settled (archived), folded. A
+// peer thread opens as an ordinary thread here.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   experimental_ProviderIcon as ProviderIcon,
@@ -19,7 +19,7 @@ import {
   type PluginSidebarThreadIndicator,
   type PluginThreadListProps,
 } from "@get-bb/plugin-sdk/app";
-import type { Snooze, rpcContract } from "@/contract";
+import type { Hold, Snooze, rpcContract } from "@/contract";
 import { Glyph, type GlyphName } from "@/components/ui/glyphs";
 import { Icon } from "@/components/ui/icon";
 import {
@@ -53,8 +53,8 @@ const COLLAPSED_KEY = "peers-line:collapsed";
 /** A snooze with no wake time: the latest time a Date can hold. */
 const INDEFINITE = 8_640_000_000_000_000;
 
-type Section = "main" | "work" | "snoozed" | "settled";
-type FoldSection = Exclude<Section, "main">;
+type Section = "pinned" | "main" | "work" | "snoozed" | "settled";
+type FoldSection = Exclude<Section, "pinned" | "main">;
 
 interface PeerRef {
   serverId: string;
@@ -80,6 +80,8 @@ interface Row {
   /** What settling (archiving) acts on: the thread here, the one on the peer, or both. */
   target: { localThreadId: string | null; peer: PeerRef | null };
   archived: boolean;
+  /** Pinned here: always at the top, and never settled or snoozed. */
+  pinned: boolean;
   /** When it was settled, for the settled section's order. */
   settledAt: number;
   section: Section;
@@ -294,14 +296,28 @@ function machineIcon(name: string): string {
 }
 
 /**
- * Where a thread belongs. Threads that need you always stay at the top and
- * running ones in Working, even when settled: neither can be put away.
+ * Where a thread belongs. A pinned thread stays at the very top until it is
+ * unpinned. Threads that need you always stay at the top and running ones in
+ * Working, even when settled: neither can be put away.
  */
-function sectionOf(row: Pick<Row, "indicator" | "working" | "archived" | "snoozeUntil">): Section {
+function sectionOf(row: Pick<Row, "indicator" | "working" | "archived" | "snoozeUntil" | "pinned">): Section {
+  if (row.pinned) return "pinned";
   if (row.indicator === "waiting-for-input") return "main";
   if (row.working || WORKING.has(row.indicator)) return "work";
   if (row.archived) return row.snoozeUntil !== null ? "snoozed" : "settled";
   return "main";
+}
+
+/** bb's own order for pinned threads: the user's manual order, then the newest pin first. */
+function comparePinned(left: PluginSidebarThread, right: PluginSidebarThread): number {
+  if (left.pinSortKey !== null && right.pinSortKey !== null && left.pinSortKey !== right.pinSortKey) {
+    return left.pinSortKey < right.pinSortKey ? -1 : 1;
+  }
+  return (
+    (right.pinnedAt ?? 0) - (left.pinnedAt ?? 0) ||
+    right.createdAt - left.createdAt ||
+    (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
+  );
 }
 
 function readCollapsed(): Record<FoldSection, boolean> {
@@ -426,6 +442,11 @@ function ThreadRowView({
           {badge.letters}
         </span>
         <span className="min-w-0 flex-1 truncate">{row.projectName}</span>
+        {row.pinned ? (
+          <span className="flex shrink-0 items-center text-muted-foreground" title={LABELS.pinned} aria-label={LABELS.pinned}>
+            <Glyph name="pin" className="size-3" />
+          </span>
+        ) : null}
         <span
           className={cn(
             "flex shrink-0 items-center",
@@ -586,13 +607,18 @@ function RowActions({
   onMenu,
   onSettle,
   onSnooze,
+  onUnpin,
 }: {
   row: Row;
   menuOpen: boolean;
   onMenu: (open: boolean) => void;
   onSettle: (settled: boolean) => void;
   onSnooze: (until: number | null) => void;
+  onUnpin: () => void;
 }) {
+  if (row.pinned) {
+    return <ActionButton glyph="pin-off" label={LABELS.unpin} title={LABELS.unpinThread} onClick={onUnpin} />;
+  }
   if (row.section === "snoozed") {
     return <ActionButton glyph="alarm-clock-off" label={LABELS.wake} title={LABELS.wakeThread} onClick={() => onSnooze(null)} />;
   }
@@ -615,7 +641,14 @@ function RowActions({
   );
 }
 
-/** A fold header: label, its count, and a chevron at the end. */
+/** Each fold's tint and icon, so the headers stand apart from the rows. */
+const SECTION_LOOK: Record<FoldSection, { glyph: GlyphName; className: string }> = {
+  work: { glyph: "circle-dashed", className: "bg-sky-500/10 text-sky-500 hover:bg-sky-500/15" },
+  snoozed: { glyph: "alarm-clock", className: "bg-violet-500/10 text-violet-500 hover:bg-violet-500/15" },
+  settled: { glyph: "circle-check", className: "bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/15" },
+};
+
+/** A fold header: icon and label, its count, and a chevron at the end. */
 function SectionHeader({
   section,
   count,
@@ -634,11 +667,15 @@ function SectionHeader({
       type="button"
       onClick={onToggle}
       aria-expanded={!collapsed}
-      className="flex h-full w-full items-center gap-2 rounded-md px-2 text-left text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+      className={cn(
+        "flex h-full w-full items-center gap-1.5 rounded-md px-2 text-left text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+        SECTION_LOOK[section].className,
+      )}
     >
+      <Glyph name={SECTION_LOOK[section].glyph} className="size-3 shrink-0" />
       <span className="min-w-0 truncate">{LABELS[section]}</span>
       <span aria-hidden className="h-px min-w-2 flex-1" />
-      <span className="font-normal tabular-nums">
+      <span className="font-normal tabular-nums opacity-80">
         {count}
         {more ? "+" : ""}
       </span>
@@ -662,6 +699,7 @@ const PROBE_ROW: Row = {
   peer: null,
   target: { localThreadId: null, peer: null },
   archived: false,
+  pinned: false,
   settledAt: 0,
   section: "main",
   snoozeUntil: null,
@@ -727,6 +765,21 @@ function useSnoozes() {
   return { snoozes, reload };
 }
 
+/** Settled and snoozed threads open somewhere right now, still listed where they were. */
+function useHolds(): ReadonlyMap<string, Hold> {
+  const rpc = useRpc<typeof rpcContract>();
+  const [holds, setHolds] = useState<ReadonlyMap<string, Hold>>(new Map());
+  const reload = useCallback(() => {
+    rpc.call("holds_list", null).then(
+      ({ holds: list }) => setHolds(new Map(list.map((hold) => [hold.key, hold]))),
+      () => undefined,
+    );
+  }, [rpc]);
+  useEffect(() => reload(), [reload]);
+  useRealtime(SNOOZES_CHANGED, () => reload());
+  return holds;
+}
+
 interface Pending {
   archived: boolean;
   snoozeUntil: number | null;
@@ -739,6 +792,7 @@ export function PeersLineThreadList({ activeThreadId, onNavigate, experimental_s
   const sidebar = useSidebarThreads({ experimental_lifecycles: LIFECYCLES });
   const { state: peers, refresh: refreshPeers } = usePeerThreads();
   const { snoozes, reload: reloadSnoozes } = useSnoozes();
+  const holds = useHolds();
   const { providers } = useProviders();
   const sdk = useSdk();
   const rpc = useRpc<typeof rpcContract>();
@@ -776,11 +830,20 @@ export function PeersLineThreadList({ activeThreadId, onNavigate, experimental_s
     }
     const finish = (row: Omit<Row, "section" | "snoozeUntil" | "wokeAt">): Row => {
       const snooze = snoozes.get(row.key);
-      const hold = pending.get(row.key);
-      const archived = hold?.archived ?? row.archived;
-      const snoozeUntil =
-        hold !== undefined ? hold.snoozeUntil : snooze !== undefined && snooze.wokeAt === null ? snooze.until : null;
-      const sorted = { ...row, archived, snoozeUntil };
+      const sleeping = snooze !== undefined && snooze.wokeAt === null;
+      const action = pending.get(row.key);
+      // Open to read or answer (so unarchived in bb): listed where it was
+      // until it is written to or answers.
+      const held = holds.get(row.key);
+      const quiet =
+        held !== undefined &&
+        !row.working &&
+        row.at <= held.since &&
+        row.indicator !== "waiting-for-input" &&
+        (held.section === "settled" || sleeping);
+      const archived = action?.archived ?? (quiet || row.archived);
+      const snoozeUntil = action !== undefined ? action.snoozeUntil : sleeping ? snooze.until : null;
+      const sorted = { ...row, archived, snoozeUntil, settledAt: quiet ? held.settledAt : row.settledAt };
       return { ...sorted, section: sectionOf(sorted), wokeAt: snooze?.wokeAt ?? null };
     };
     const opened = new Set<string>();
@@ -809,6 +872,7 @@ export function PeersLineThreadList({ activeThreadId, onNavigate, experimental_s
             at,
             target: { localThreadId: thread.id, peer: null },
             archived: thread.isArchived,
+            pinned: thread.pinnedAt !== null,
             settledAt: thread.archivedAt ?? at,
           }),
         );
@@ -834,6 +898,7 @@ export function PeersLineThreadList({ activeThreadId, onNavigate, experimental_s
           at: Math.max(at, remote?.thread.activityAt ?? 0),
           target: { localThreadId: thread.id, peer: peerRef },
           archived: remote?.archived ?? thread.isArchived,
+          pinned: thread.pinnedAt !== null,
           settledAt: remote?.thread.archivedAt ?? thread.archivedAt ?? at,
         }),
       );
@@ -860,20 +925,25 @@ export function PeersLineThreadList({ activeThreadId, onNavigate, experimental_s
           peer: { serverId, serverLabel: server?.label ?? serverId, thread },
           target: { localThreadId: null, peer: { serverId, threadId: thread.id } },
           archived,
+          // Pins belong to a bb; open it here to pin it here.
+          pinned: false,
           settledAt: thread.archivedAt ?? thread.activityAt,
         }),
       );
     }
     return out;
-  }, [localThreads, peers, sidebar.projects, targets, snoozes, pending, lang]);
+  }, [localThreads, peers, sidebar.projects, targets, snoozes, holds, pending, lang]);
 
   // A thread opened here from a peer follows the peer's settled state, so
-  // bb's own lists agree with it. Each change is made once.
+  // bb's own lists agree with it. Each change is made once. A held thread is
+  // unarchived on both while it is open.
   const synced = useRef(new Set<string>());
   useEffect(() => {
     for (const row of rows) {
       const local = row.local;
-      if (local === null || row.target.peer === null || pending.has(row.key)) continue;
+      if (local === null || row.target.peer === null || pending.has(row.key) || holds.has(row.key)) continue;
+      // A pinned thread is never settled; the effect below brings the peer's back.
+      if (row.pinned) continue;
       if (local.isArchived === row.archived) continue;
       const mark = `${local.id}:${row.archived}`;
       if (synced.current.has(mark)) continue;
@@ -882,17 +952,18 @@ export function PeersLineThreadList({ activeThreadId, onNavigate, experimental_s
         () => undefined,
       );
     }
-  }, [rows, pending, sdk]);
+  }, [rows, pending, holds, sdk]);
 
   const items = useMemo(() => {
-    const by: Record<Section, Row[]> = { main: [], work: [], snoozed: [], settled: [] };
+    const by: Record<Section, Row[]> = { pinned: [], main: [], work: [], snoozed: [], settled: [] };
     for (const row of rows) by[row.section].push(row);
+    by.pinned.sort((a, b) => (a.local !== null && b.local !== null ? comparePinned(a.local, b.local) : 0));
     by.main.sort((a, b) => Math.max(b.at, b.wokeAt ?? 0) - Math.max(a.at, a.wokeAt ?? 0));
     by.work.sort((a, b) => b.at - a.at);
     by.snoozed.sort((a, b) => (a.snoozeUntil ?? 0) - (b.snoozeUntil ?? 0));
     by.settled.sort((a, b) => b.settledAt - a.settledAt);
     const archivedMore = sidebar.experimental_archived?.hasNextPage === true;
-    const out: Item[] = by.main.map((row) => ({ kind: "row", row }));
+    const out: Item[] = [...by.pinned, ...by.main].map((row) => ({ kind: "row", row }));
     for (const section of ["work", "snoozed", "settled"] as const) {
       const more = section === "settled" && archivedMore;
       if (by[section].length === 0 && !more) continue;
@@ -965,6 +1036,9 @@ export function PeersLineThreadList({ activeThreadId, onNavigate, experimental_s
       } else if (!archived && snoozes.has(row.key)) {
         await rpc.call("snooze_clear", { key: row.key });
       }
+      // Brought back by hand: it stays in the list until it answers again,
+      // even when opened and left (and an open one stops being held).
+      if (!archived && row.local !== null) await rpc.call("keep", { key: row.key });
       const { localThreadId, peer } = row.target;
       await Promise.all([
         localThreadId === null
@@ -986,6 +1060,32 @@ export function PeersLineThreadList({ activeThreadId, onNavigate, experimental_s
       reloadSnoozes();
     }
   };
+
+  const unpin = async (row: Row) => {
+    if (row.local === null) return;
+    try {
+      await sdk.threads.unpin({ threadId: row.local.id });
+    } catch (cause) {
+      showErrorToast({ error: cause, fallbackMessage: LABELS.actionFailed });
+    }
+  };
+
+  // A pinned thread is never settled or snoozed: one settled elsewhere (bb's
+  // own Archive, the other computer) or pinned while settled comes back.
+  const restored = useRef(new Set<string>());
+  useEffect(() => {
+    for (const row of rows) {
+      if (!row.pinned || row.local === null || pending.has(row.key) || holds.has(row.key)) continue;
+      const snooze = snoozes.get(row.key);
+      const sleeping = snooze !== undefined && snooze.wokeAt === null;
+      if (!row.archived && !row.local.isArchived && !sleeping) continue;
+      const mark = `${row.key}:${row.settledAt}:${snooze?.until ?? ""}`;
+      if (restored.current.has(mark)) continue;
+      restored.current.add(mark);
+      void setArchived(row, false, sleeping ? null : undefined);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- setArchived reads the latest state
+  }, [rows, pending, holds, snoozes]);
 
   /** Clear a woken thread's Woke mark: its snooze record is no longer needed. */
   const dismissWoke = (key: string) => {
@@ -1044,7 +1144,7 @@ export function PeersLineThreadList({ activeThreadId, onNavigate, experimental_s
         {visible.map(({ item, top, height }) => {
           if (item.kind === "header") {
             return (
-              <div key={`header:${item.section}`} className="absolute inset-x-0" style={{ top, height }}>
+              <div key={`header:${item.section}`} className="absolute inset-x-0 py-1" style={{ top, height }}>
                 <SectionHeader
                   section={item.section}
                   count={item.count}
@@ -1074,8 +1174,8 @@ export function PeersLineThreadList({ activeThreadId, onNavigate, experimental_s
           const provider = row.providerId === null ? null : (providerById.get(row.providerId) ?? { id: row.providerId });
           const active = row.local !== null && row.local.id === activeThreadId;
           const menuOpen = menuFor === row.key;
-          // Threads that need you or are working cannot be put away.
-          const canAct = row.section !== "work" && row.indicator !== "waiting-for-input";
+          // Threads that need you or are working cannot be put away; a pinned one can only be unpinned.
+          const canAct = row.pinned || (row.section !== "work" && row.indicator !== "waiting-for-input");
           const linkClass =
             "absolute inset-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
           return (
@@ -1119,6 +1219,7 @@ export function PeersLineThreadList({ activeThreadId, onNavigate, experimental_s
                       onMenu={(open) => setMenuFor(open ? row.key : null)}
                       onSettle={(settled) => void setArchived(row, settled, undefined)}
                       onSnooze={(until) => void setArchived(row, until !== null, until)}
+                      onUnpin={() => void unpin(row)}
                     />
                   ) : null
                 }

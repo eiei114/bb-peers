@@ -36,5 +36,8 @@ export const zhCn: Messages = {
   custom: "自定义…",
   noWake: "直到手动唤醒",
   more: "显示更多",
+  pinned: "已置顶",
+  unpin: "取消置顶",
+  unpinThread: "取消置顶此会话",
   actionFailed: "无法更新此会话",
 };

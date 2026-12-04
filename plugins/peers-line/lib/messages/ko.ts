@@ -36,5 +36,8 @@ export const ko: Messages = {
   custom: "사용자 지정…",
   noWake: "직접 깨울 때까지",
   more: "더 보기",
+  pinned: "고정됨",
+  unpin: "고정 해제",
+  unpinThread: "스레드 고정 해제",
   actionFailed: "스레드를 업데이트할 수 없습니다",
 };

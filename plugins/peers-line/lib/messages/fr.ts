@@ -36,5 +36,8 @@ export const fr: Messages = {
   custom: "Personnalisé…",
   noWake: "Jusqu’au réveil manuel",
   more: "Afficher plus",
+  pinned: "Épinglé",
+  unpin: "Désépingler",
+  unpinThread: "Désépingler le fil",
   actionFailed: "Impossible de mettre à jour ce fil",
 };
