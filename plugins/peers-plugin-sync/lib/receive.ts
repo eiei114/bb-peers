@@ -313,17 +313,24 @@ export function createReceiver(bb: BbPluginApi, deps: ReceiverDeps) {
   }
 
   async function updateManaged(pluginId: string, version: string, current: string): Promise<void> {
-    try {
-      await bb.sdk.plugins.applyUpdate({ pluginId, expectedVersion: version });
-      return;
-    } catch {
-      // outside the range it tracks: try once more with a range that takes this version
+    const installed = async () => (await installedRows(bb)).find((row) => row.id === pluginId)?.version ?? null;
+    // bb compares an update with the release it last checked; a tag that
+    // moved since then is refused until bb checks again.
+    await bb.sdk.plugins.checkUpdates({ pluginId }).catch(() => undefined);
+    let reason = "";
+    // In the range it tracks first; then with a range that takes this version
+    // (a newer 0.x minor is outside ^0.x).
+    for (const range of [undefined, `^${version}`]) {
+      try {
+        const result = await bb.sdk.plugins.applyUpdate({ pluginId, expectedVersion: version, ...(range !== undefined ? { range } : {}) });
+        if (result.applied && result.to?.version === version) return;
+        reason = result.detail ?? `bb stayed at ${result.from.version} (${result.outcome})`;
+      } catch (cause) {
+        reason = errorText(cause);
+      }
+      if ((await installed()) === version) return;
     }
-    try {
-      await bb.sdk.plugins.applyUpdate({ pluginId, range: `^${version}`, expectedVersion: version });
-    } catch (cause) {
-      throw new ReplaceNeeded(`bb here could not update ${pluginId} from ${current} to ${version}: ${errorText(cause)}`);
-    }
+    throw new ReplaceNeeded(`bb here could not update ${pluginId} from ${current} to ${version}: ${reason}`);
   }
 
   async function installSource(input: {
