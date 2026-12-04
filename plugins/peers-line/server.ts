@@ -7,7 +7,12 @@
 // since bb takes no messages in an archived thread, and the list keeps it
 // where it was. A message or an answer takes it out of there; leaving it
 // untouched archives it again. Leaving a thread that finished and was read
-// settles it, when automatic settling is on.
+// settles it, when automatic settling is on; one with work still running in
+// the background (agents, commands, workflows) is not finished.
+//
+// A settled thread that starts working again on its own (a background task
+// finished and woke its agent) or answers is unarchived, so it comes back to
+// the list instead of working, and answering, inside Settled.
 //
 // Everything else the list reads from bb's sidebar data in the app and, for
 // other computers, from the Peers plugin.
@@ -32,16 +37,28 @@ const KEPT_MAX_MS = 30 * 24 * 60 * 60_000;
 const PEERS_PLUGIN_ID = "peers";
 const PEERS_PROVIDER_ID = "peers";
 const BUSY: ReadonlySet<string> = new Set(["starting", "active", "stopping"]);
+/** How many of the latest settled threads each tick checks for work that started after settling. */
+const RECENT_SETTLED = 50;
 
 const autoSettleSetting = {
   type: "boolean" as const,
   label: "Settle finished threads",
   description:
-    "Move a thread to Settled when you leave it after reading what it finished. A message to it, or its next answer, brings it back.",
+    "Move a thread to Settled when you leave it after reading what it finished and nothing it started runs in the background. A message to it, or its next answer, brings it back.",
   default: true,
 };
 
 type Target = Snooze["target"];
+
+/** The fields of a thread (from `threads.get`, `threads.list` or an event) that bringing one back reads. */
+interface ThreadState {
+  id: string;
+  providerId: string;
+  archivedAt: number | null;
+  deletedAt: number | null;
+  pinnedAt: number | null;
+  parentThreadId: string | null;
+}
 
 interface View {
   threadId: string;
@@ -142,11 +159,63 @@ export default function plugin(bb: BbPluginApi) {
     }
   }
 
+  /**
+   * Whether a thread still runs something in the background: agents, commands
+   * or workflows. Its turn can be over while they run, and when one finishes
+   * the agent starts again. `threads.get` counts only agents, so this reads
+   * the list row.
+   */
+  async function runsInBackground(threadId: string): Promise<boolean> {
+    try {
+      const [row] = await bb.sdk.threads.list({ threadIds: [threadId], limit: 1 });
+      if (row === undefined) return false;
+      const { activeBackgroundAgentCount, activeBackgroundCommandCount, activeWorkflowCount } = row.activity;
+      return activeBackgroundAgentCount + activeBackgroundCommandCount + activeWorkflowCount > 0;
+    } catch {
+      // Unknown: leave the thread where it is rather than settle one that may still be working.
+      return true;
+    }
+  }
+
+  /**
+   * A settled thread working or answering again comes back to the list, as a
+   * message to it does. A snoozed one keeps its time, a pinned one the list
+   * brings back itself, and a child thread follows its parent.
+   */
+  async function bringBack(thread: ThreadState): Promise<void> {
+    if (thread.archivedAt === null || thread.deletedAt !== null) return;
+    if (thread.pinnedAt !== null || thread.parentThreadId !== null) return;
+    const snooze = await kv.get<Snooze>(PREFIX + thread.id);
+    if (snooze !== undefined && snooze.wokeAt === null) return;
+    const target = await targetOf(thread);
+    // A Peers thread follows its peer thread's settled state; unknown, leave it.
+    if (target === null) return;
+    await setArchived(target, false).catch((cause: unknown) =>
+      bb.log.warn(`Peers Line could not bring back a settled thread that is working: ${errorText(cause)}`),
+    );
+  }
+
+  /**
+   * The settled threads that started working or answered after they were
+   * settled, for the ones the `thread.active` event missed: a turn that started
+   * while this plugin restarted, or a settle that raced a new turn.
+   */
+  async function bringBackStarted(): Promise<void> {
+    const threads = await bb.sdk.threads.list({ archived: true, limit: RECENT_SETTLED });
+    for (const thread of threads) {
+      if (thread.archivedAt === null) continue;
+      const answered = thread.latestAttentionAt > thread.archivedAt;
+      const started = BUSY.has(thread.status) && thread.statusChangedAt > thread.archivedAt;
+      if (answered || started) await bringBack(thread);
+    }
+  }
+
   /** A thread left (or no longer watched): put a held one back, or settle a finished one. */
   async function finish(view: View, left: boolean): Promise<void> {
     const thread = await threadOf(view.threadId);
     if (thread === null) return;
-    const busy = BUSY.has(thread.status) || thread.queuedMessageCount > 0;
+    const busy =
+      BUSY.has(thread.status) || thread.queuedMessageCount > 0 || (await runsInBackground(view.threadId));
     const hold = view.hold;
     if (hold !== null) {
       const touched = busy || thread.latestAttentionAt > hold.since;
@@ -234,6 +303,10 @@ export default function plugin(bb: BbPluginApi) {
       return out;
     });
     await finishAll(expired, false);
+
+    await bringBackStarted().catch((cause: unknown) =>
+      bb.log.warn(`Peers Line could not check settled threads for new work: ${errorText(cause)}`),
+    );
 
     for (const key of await kv.list(KEPT)) {
       const at = await kv.get<number>(key);
@@ -344,6 +417,12 @@ export default function plugin(bb: BbPluginApi) {
       changed();
       return { ok: true };
     },
+  });
+
+  // A settled thread that starts a turn (a background task woke its agent, or
+  // something sent it a message) comes back now, not after the next tick.
+  bb.events.on("thread.active", async ({ thread }) => {
+    await bringBack(thread);
   });
 
   bb.background.service("wake-snoozed", {

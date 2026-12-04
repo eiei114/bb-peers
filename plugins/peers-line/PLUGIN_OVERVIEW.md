@@ -13,7 +13,10 @@ machine and agent) and every machine's threads in one list, newest first.
 - Hover a row to settle it (bb's archive, on the computer it lives on) or
   snooze it until later; settled and snoozed threads fold away at the bottom.
 - A thread you leave after reading what it finished settles on its own (a
-  setting turns this off).
+  setting turns this off), unless something it started still runs in the
+  background.
+- A settled thread that starts working again on its own, or answers, comes
+  back out of Settled.
 - A settled thread opens ready for a message; sending one brings it back to
   the top, leaving it untouched keeps it settled.
 - Click a peer's thread to open it here as an ordinary thread.

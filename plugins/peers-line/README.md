@@ -32,10 +32,15 @@ The list has five parts, top to bottom:
   settled. Hover a settled row → **Un-settle** to bring it back.
 
 A thread settles on its own when you leave it after reading what it
-finished: it is not working, needs nothing from you, and its latest answer
-was read. One you un-settled or that woke from a snooze stays until it
+finished: it is not working, has nothing running in the background (agents,
+commands or workflows it started), needs nothing from you, and its latest
+answer was read. One you un-settled or that woke from a snooze stays until it
 answers again, and a pinned one stays until you unpin it. To turn this off: Settings → Plugins → Peers Line → Settle
 finished threads.
+
+A settled thread that starts working again on its own (a background task it
+started finished and woke its agent) or answers comes back out of Settled, so
+its new answer lands at the top. A snoozed one keeps its time.
 
 A settled or snoozed thread opens with its composer, ready for a message.
 While it is open, Peers Line unarchives it (bb takes no messages in an
