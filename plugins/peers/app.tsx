@@ -14,6 +14,7 @@ import {
 import { PEERS_PROVIDER_ID } from "./bridge/target";
 import type { PeerServer, RemoteThread, ThreadTarget, rpcContract } from "./contract";
 import { ConnectCard, DisconnectFlow } from "@/components/peers/connect";
+import { NewThreadHeader, NewThreadOverlay, NewThreadRail } from "@/components/peers/new-thread";
 import { usePeerThreads, useThreadTargets } from "@/components/peers/data";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -107,7 +108,7 @@ function PeersSidebar() {
           aria-label={t("Refresh")}
           onClick={() => reload()}
         >
-          <Icon name="RefreshCw" className="size-3.5" />
+          <Icon name="ArrowReloadHorizontal" className="size-3.5" />
         </Button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
@@ -126,7 +127,7 @@ function PeersSidebar() {
           state.map(({ server, threads, error: serverError }) => (
             <section key={server.id} className="mt-2">
               <div className="flex items-center gap-1.5 px-2 py-1">
-                <Icon name="Monitor" className="size-3.5 shrink-0 text-muted-foreground" />
+                <Icon name="Laptop" className="size-3.5 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate text-sm font-medium" title={server.url}>
                   {server.label}
                 </span>
@@ -266,7 +267,7 @@ function PeersPage() {
               {servers.map((server) => (
                 <li key={server.id} className="flex flex-col gap-1.5 px-3 py-2">
                   <div className="flex items-center gap-2">
-                    <Icon name="Monitor" className="size-4 shrink-0 text-muted-foreground" />
+                    <Icon name="Laptop" className="size-4 shrink-0 text-muted-foreground" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-medium">{server.label}</span>
                       <span className="block truncate text-xs text-muted-foreground">{server.url}</span>
@@ -329,7 +330,7 @@ function targetText(target: ThreadTarget | undefined): string {
 function MachineLabel({ text, title }: { text: string; title?: string }) {
   return (
     <span className="inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground" title={title ?? text}>
-      <Icon name="Monitor" className="size-3 shrink-0" />
+      <Icon name="Laptop" className="size-3 shrink-0" />
       <span className="truncate">{text}</span>
     </span>
   );
@@ -385,4 +386,17 @@ export default definePluginApp((app) => {
       return <MachineLabel text={text} title={t("Runs on {name}", { name: text })} />;
     },
   });
+
+  // New thread, as in T3 Code: the sidebar's New thread button first asks for
+  // a project on any machine ("New thread in…"). bb's Rail otherwise; choose
+  // it in Settings → Appearance → Navigation.
+  app.slots.experimental_sidebarNavigation({
+    id: "rail",
+    title: "Rail (New thread in…)",
+    description: "bb's Rail, with New thread choosing a project on any machine first",
+    placement: "rail",
+    component: NewThreadRail,
+    headerComponent: NewThreadHeader,
+  });
+  app.slots.experimental_appOverlay({ id: "new-thread", component: NewThreadOverlay });
 });

@@ -83,4 +83,13 @@ export const ko: Catalog = {
   "Stopping and removing the machine service for {name}": "{name}용 머신 서비스 중지 및 삭제",
   "Disconnected from {name}. You can remove this computer from {name}'s Settings → Machines.": "{name}와(과)의 연결을 해제했습니다. {name}의 Settings → Machines에서 이 컴퓨터를 삭제할 수 있습니다.",
   "Before removing the Peers plugin, disconnect each computer here. Removing the plugin does not stop the machine services it installed.": "Peers 플러그인을 삭제하기 전에 여기서 각 컴퓨터의 연결을 해제하세요. 플러그인을 삭제해도 설치한 머신 서비스는 멈추지 않습니다.",
+  "No project": "프로젝트 없음",
+  "Could not switch to {name}": "{name}(으)로 전환할 수 없습니다",
+  "Adding the project on {name}…": "{name}에 프로젝트를 추가하는 중…",
+  "Could not set it up on {name}": "{name}에 설정할 수 없습니다",
+  "New thread in…": "새 스레드 위치…",
+  "Search projects and computers…": "프로젝트와 컴퓨터 검색…",
+  "Projects": "프로젝트",
+  "Current": "현재",
+  "No matching projects": "일치하는 프로젝트가 없습니다",
 };

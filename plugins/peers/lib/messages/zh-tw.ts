@@ -83,4 +83,13 @@ export const zhTw: Catalog = {
   "Stopping and removing the machine service for {name}": "停止並移除 {name} 的機器服務",
   "Disconnected from {name}. You can remove this computer from {name}'s Settings → Machines.": "已中斷與 {name} 的連線。你可以在 {name} 的 Settings → Machines 中移除這台電腦。",
   "Before removing the Peers plugin, disconnect each computer here. Removing the plugin does not stop the machine services it installed.": "移除 Peers 外掛前，請先在這裡中斷每台電腦的連線。移除外掛不會停止它安裝的機器服務。",
+  "No project": "無專案",
+  "Could not switch to {name}": "無法切換到 {name}",
+  "Adding the project on {name}…": "正在 {name} 上新增專案…",
+  "Could not set it up on {name}": "無法在 {name} 上設定",
+  "New thread in…": "新增執行緒於…",
+  "Search projects and computers…": "搜尋專案與電腦…",
+  "Projects": "專案",
+  "Current": "目前",
+  "No matching projects": "沒有相符的專案",
 };

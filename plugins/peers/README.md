@@ -19,7 +19,20 @@ computer it belongs to.
   whichever answers, Tailscale first, and Peers moves to the other when one
   stops answering. Or pick one: **Connect by** → *Tailscale only* or *bb
   connect only* next to the computer on the Peers page.
-- **Peers agent**: pick **Peers** as the agent in the normal new-thread
+- **New thread in…**: the sidebar's **New thread** button (and its shortcut)
+  first asks where, as in T3 Code: every project on every machine of this bb
+  (this computer, and each connected computer joined to it as a machine),
+  with the machine and folder, filtered as you type. Pick one and the
+  new-thread composer opens in that project on that machine; bb's own
+  machine and model pickers then show that machine's agents and models. A
+  project only a connected computer's own bb has is listed too: picking it
+  adds its folder on that computer to this bb, once, to the project here with
+  the same git remote (or name) or as a new project. Shift-click opens bb's
+  own New thread screen, Ctrl/Cmd-click opens it in a split. This draws bb's
+  Rail navigation with its own New thread button, so it applies while
+  Settings → Appearance → Navigation is *Automatic* or *Rail (New thread
+  in…)*.
+- **Peers agent**: or pick **Peers** as the agent in the normal new-thread
   composer and a model such as *MacBook Pro · Claude Code · Sonnet*. The
   thread is an ordinary thread here — sidebar, timeline, approvals, questions,
   stop — but the agent, its files and its workspace are on the other computer.
@@ -176,6 +189,26 @@ thread to it and replays its history first; a thread without a matching
 project here opens in Personal. The peer's agent works in the peer's
 workspace; the local thread's environment is only a placeholder bb requires.
 
+**New thread in…** lists this bb's projects on each machine they have a
+folder on (`hosts.list`, `projects.list`), and asks each connected
+computer's own bb for its projects, matched to the machine here with the same
+name. Picking one opens bb's composer with that project and machine
+(`toCompose({ projectId, hostId })`), so the thread is an ordinary thread of
+this bb run by that machine's own agent; if the composer was on the Peers
+agent, it moves to the project's default agent on that machine, or the
+machine's first one.
+
+Other plugins reach their own counterpart on a connected computer through
+Peers: `peer_plugin_servers` lists the computers (with each one's own machine
+there and its machine here, when it joined this bb too), and
+`peer_plugin_rpc` calls one of the calling plugin's rpc methods on the plugin
+with the same id on that computer's bb, with this computer's machine
+credential. Only plugins may call it (`bb.sdk.plugins.callRpc`), and only
+their own counterpart; a failure there comes back with bb's error code
+(`plugin_not_found` when that bb lacks the plugin). [TAKT
+Podium](https://github.com/eiei114/bb-plugin-takt-podium) uses it to show the
+other computers' TAKT.
+
 ## Limits
 
 - The other computer must be on and reachable.
@@ -188,6 +221,13 @@ workspace; the local thread's environment is only a placeholder bb requires.
   when the thread is next used here.
 - A new Peers thread in a project needs a project on the peer with the same
   git remote or name.
+- A thread started on a connected computer from **New thread in…** belongs
+  to this bb (the computer runs it as one of this bb's machines), so it does
+  not show in that computer's own bb. To hand work to the other computer's
+  own bb, use the Peers agent.
+- **New thread in…** draws the Rail column with bb's own Rail through an SDK
+  hook bb marks for removal; if a bb update drops it, switch Settings →
+  Appearance → Navigation back to *Rail*.
 - The plugin uses the credential bb gives an enrolled machine, which today may
   read and drive threads. If bb narrows machine credentials
   ([get-bb/bb#6374](https://github.com/get-bb/bb/issues/6374)) parts of the

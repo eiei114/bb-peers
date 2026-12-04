@@ -83,6 +83,15 @@ export const MESSAGE_KEYS = [
   "Stopping and removing the machine service for {name}",
   "Disconnected from {name}. You can remove this computer from {name}'s Settings → Machines.",
   "Before removing the Peers plugin, disconnect each computer here. Removing the plugin does not stop the machine services it installed.",
+  "No project",
+  "Could not switch to {name}",
+  "Adding the project on {name}…",
+  "Could not set it up on {name}",
+  "New thread in…",
+  "Search projects and computers…",
+  "Projects",
+  "Current",
+  "No matching projects",
 ] as const;
 
 export type MessageKey = (typeof MESSAGE_KEYS)[number];

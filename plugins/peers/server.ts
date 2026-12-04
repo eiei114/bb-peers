@@ -31,6 +31,8 @@ import {
   type RouteKind,
 } from "./routes";
 import { createConnect } from "./connect";
+import { createNewThread } from "./new-thread";
+import { createPluginBridge } from "./plugin-bridge";
 import { languageSetting } from "./lib/shared/language";
 import {
   AUTO_MODEL_ID,
@@ -268,6 +270,12 @@ export default async function plugin(bb: BbPluginApi) {
     },
   });
 
+  // ---- New thread: every project on every machine (the sidebar's picker) ------
+  const newThread = createNewThread(bb, { peers, directory });
+
+  // ---- Other plugins reaching their counterpart on a connected computer ------
+  const pluginBridge = createPluginBridge(bb, { peers, findPeer, directory });
+
   /** A peer's name without asking it, since one being disconnected may be asleep or gone. */
   function knownLabel(peer: PeerCredential): string {
     return directory.peek(peer.id)?.label ?? hostOf(peer.url);
@@ -322,6 +330,8 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.rpc.register(rpcContract, {
     ...connect.handlers,
+    ...newThread.handlers,
+    ...pluginBridge.handlers,
     servers_list: async () => ({ servers: await listServers() }),
     server_disconnect: async ({ serverId }) => {
       const peer = await findPeer(serverId);

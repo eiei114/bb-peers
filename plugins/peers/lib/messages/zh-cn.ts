@@ -83,4 +83,13 @@ export const zhCn: Catalog = {
   "Stopping and removing the machine service for {name}": "停止并删除 {name} 的机器服务",
   "Disconnected from {name}. You can remove this computer from {name}'s Settings → Machines.": "已断开与 {name} 的连接。你可以在 {name} 的 Settings → Machines 中删除这台电脑。",
   "Before removing the Peers plugin, disconnect each computer here. Removing the plugin does not stop the machine services it installed.": "删除 Peers 插件前，请先在这里断开每台电脑的连接。删除插件不会停止它安装的机器服务。",
+  "No project": "无项目",
+  "Could not switch to {name}": "无法切换到 {name}",
+  "Adding the project on {name}…": "正在 {name} 上添加项目…",
+  "Could not set it up on {name}": "无法在 {name} 上设置",
+  "New thread in…": "新建线程于…",
+  "Search projects and computers…": "搜索项目和电脑…",
+  "Projects": "项目",
+  "Current": "当前",
+  "No matching projects": "没有匹配的项目",
 };

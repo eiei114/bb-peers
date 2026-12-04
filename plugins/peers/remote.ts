@@ -140,6 +140,8 @@ export class RemoteError extends Error {
     readonly routeDown = false,
     /** The request may have reached the server before failing, so sending it again could repeat it. */
     readonly maybeDelivered = true,
+    /** The server's own error code ("plugin_not_found", …), when it sent one. */
+    readonly code: string | null = null,
   ) {
     super(message);
     this.name = "RemoteError";
@@ -235,11 +237,15 @@ async function requestOn(
   const text = await response.text();
   if (!response.ok) {
     let detail = text.trim().slice(0, 300);
+    let code: string | null = null;
     try {
       const parsed: unknown = JSON.parse(text);
       if (isObject(parsed)) {
-        const message = parsed.message ?? parsed.error;
+        // { message } or { error: "…" }, or a plugin rpc's { ok: false, error: { code, message } }.
+        const error = isObject(parsed.error) ? parsed.error : null;
+        const message = parsed.message ?? error?.message ?? parsed.error;
         if (typeof message === "string") detail = message;
+        if (typeof error?.code === "string") code = error.code;
       }
     } catch {
       // keep the raw text
@@ -255,6 +261,7 @@ async function requestOn(
       response.status,
       gateway,
       response.status !== 503,
+      code,
     );
   }
   if (text.trim() === "") return null;
@@ -293,10 +300,20 @@ export function asArray(value: unknown, key?: string): Json[] {
   return list.filter(isObject);
 }
 
-interface ServerDirectory {
+/** A project on a peer server, as Peers needs it. */
+export interface PeerProject {
+  id: string;
+  name: string;
+  gitRemoteUrl: string | null;
+  sources: ProjectSource[];
+}
+
+export interface ServerDirectory {
   label: string | null;
+  /** The server's own machine (the one without a route): its projects' folders there are on that computer. */
+  mainHostId: string | null;
   machines: Map<string, string>;
-  projects: Map<string, { name: string; sources: ProjectSource[] }>;
+  projects: Map<string, PeerProject>;
   fetchedAt: number;
 }
 
@@ -315,15 +332,19 @@ export class DirectoryCache {
     ]);
     const machines = new Map<string, string>();
     let label: string | null = null;
+    let mainHostId: string | null = null;
     for (const host of asArray(hosts, "hosts")) {
       const id = str(host.id);
       const name = str(host.name);
       if (id === null || name === null) continue;
       machines.set(id, name);
       // The server's own machine has no route; joined machines have one.
-      if (label === null && (host.route === null || host.route === undefined)) label = name;
+      if (label === null && (host.route === null || host.route === undefined)) {
+        label = name;
+        mainHostId = id;
+      }
     }
-    const projectMap = new Map<string, { name: string; sources: ProjectSource[] }>();
+    const projectMap = new Map<string, PeerProject>();
     for (const project of asArray(projects, "projects")) {
       const id = str(project.id);
       if (id === null) continue;
@@ -340,9 +361,9 @@ export class DirectoryCache {
               };
         })
         .filter((source): source is ProjectSource => source !== null);
-      projectMap.set(id, { name: str(project.name) ?? id, sources });
+      projectMap.set(id, { id, name: str(project.name) ?? id, gitRemoteUrl: str(project.gitRemoteUrl), sources });
     }
-    const entry = { label, machines, projects: projectMap, fetchedAt: Date.now() };
+    const entry = { label, mainHostId, machines, projects: projectMap, fetchedAt: Date.now() };
     this.entries.set(peer.id, entry);
     return entry;
   }

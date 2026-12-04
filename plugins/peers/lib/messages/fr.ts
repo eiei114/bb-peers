@@ -83,4 +83,13 @@ export const fr: Catalog = {
   "Stopping and removing the machine service for {name}": "Arrêt et suppression du service machine pour {name}",
   "Disconnected from {name}. You can remove this computer from {name}'s Settings → Machines.": "Déconnecté de {name}. Vous pouvez retirer cet ordinateur de Settings → Machines sur {name}.",
   "Before removing the Peers plugin, disconnect each computer here. Removing the plugin does not stop the machine services it installed.": "Avant de supprimer le plugin Peers, déconnectez ici chaque ordinateur. Supprimer le plugin n’arrête pas les services machine qu’il a installés.",
+  "No project": "Aucun projet",
+  "Could not switch to {name}": "Impossible de passer à {name}",
+  "Adding the project on {name}…": "Ajout du projet sur {name}…",
+  "Could not set it up on {name}": "Impossible de le configurer sur {name}",
+  "New thread in…": "Nouveau fil dans…",
+  "Search projects and computers…": "Rechercher des projets et des ordinateurs…",
+  "Projects": "Projets",
+  "Current": "Actuel",
+  "No matching projects": "Aucun projet correspondant",
 };

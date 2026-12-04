@@ -83,4 +83,13 @@ export const ja: Catalog = {
   "Stopping and removing the machine service for {name}": "{name} 用のマシンサービスを止めて削除",
   "Disconnected from {name}. You can remove this computer from {name}'s Settings → Machines.": "{name} との接続を解除しました。{name} の 設定 → Machines から、この PC を削除できます。",
   "Before removing the Peers plugin, disconnect each computer here. Removing the plugin does not stop the machine services it installed.": "Peers を削除する前に、ここで各 PC の接続を解除してください。プラグインを削除しても、入れたマシンサービスは止まりません。",
+  "No project": "プロジェクトなし",
+  "Could not switch to {name}": "{name} に切り替えられませんでした",
+  "Adding the project on {name}…": "{name} にプロジェクトを追加しています…",
+  "Could not set it up on {name}": "{name} に設定できませんでした",
+  "New thread in…": "新規スレッドの作成先…",
+  "Search projects and computers…": "プロジェクトや PC を検索…",
+  "Projects": "プロジェクト",
+  "Current": "現在",
+  "No matching projects": "一致するプロジェクトがありません",
 };

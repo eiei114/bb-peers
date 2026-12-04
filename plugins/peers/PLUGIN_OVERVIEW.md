@@ -6,7 +6,14 @@ computer it belongs to.
 
 - **Connect with a code**: Invite a computer on one bb, Join with a code on
   the other. With Connect both ways on, each sees the other's threads.
-- A **Peers** agent: choose it in the normal composer with a model such as
+- **New thread in…**: the sidebar's New thread button first lists every
+  project on every machine of this bb, as T3 Code does, including projects
+  only a connected computer's own bb has. Pick one to open the composer in
+  that project on that machine, with that machine's own agents and models.
+- **For other plugins**: a plugin can call its own counterpart on a
+  connected computer's bb through Peers (`peer_plugin_rpc`), so TAKT Podium,
+  for one, shows the other computers' TAKT.
+- A **Peers** agent: or choose it in the normal composer with a model such as
   *MacBook Pro · Claude Code · Sonnet*. The thread works like any thread here
   — timeline, approvals, questions, stop — but runs on the other computer, in
   its project and workspace.

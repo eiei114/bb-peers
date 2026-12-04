@@ -99,6 +99,57 @@ export const threadTargetSchema = z.object({
 });
 export type ThreadTarget = z.infer<typeof threadTargetSchema>;
 
+// ---- New thread: every project on every machine, as T3 Code's "New thread in…" --
+
+/** A machine of this bb's: this computer, or a computer joined to it. */
+export const newThreadHostSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** This server's own machine. */
+  local: z.boolean(),
+  connected: z.boolean(),
+});
+export type NewThreadHost = z.infer<typeof newThreadHostSchema>;
+
+/** A project on one machine, in the New thread picker. */
+export const newThreadRowSchema = z.object({
+  key: z.string(),
+  name: z.string(),
+  hostId: z.string(),
+  /** Its folder on that machine. */
+  path: z.string().nullable(),
+  /** The project here; null when only that computer's own bb has it (choosing it adds it here). */
+  projectId: z.string().nullable(),
+  /** The project here has that folder already; false: choosing it adds the folder first. */
+  ready: z.boolean(),
+});
+export type NewThreadRow = z.infer<typeof newThreadRowSchema>;
+
+export const newThreadTargetsSchema = z.object({
+  hosts: z.array(newThreadHostSchema),
+  rows: z.array(newThreadRowSchema),
+  /** Connected computers whose own bb did not answer, so their projects not set up here are missing. */
+  unreachable: z.array(z.object({ label: z.string(), error: z.string() })),
+});
+export type NewThreadTargets = z.infer<typeof newThreadTargetsSchema>;
+
+// ---- For other plugins ----------------------------------------------------------
+
+/** A connected computer as another plugin sees it. */
+export const pluginServerSchema = z.object({
+  /** Peers' id for it (its folder under ~/.bb-machines): what peer_plugin_rpc takes. */
+  serverId: z.string(),
+  /** Its machine's name. */
+  label: z.string(),
+  /** Its own machine there (the one without a route): its projects with folders on it are that computer's. */
+  mainHostId: z.string().nullable(),
+  /** This bb's machine for the same computer, when that computer also joined this bb (matched by name). */
+  localHostId: z.string().nullable(),
+  /** Why it could not be asked just now; null when it answered. */
+  error: z.string().nullable(),
+});
+export type PluginServer = z.infer<typeof pluginServerSchema>;
+
 // ---- Connecting two computers ------------------------------------------------
 
 /** An invite this server made for another computer to join it. */
@@ -247,5 +298,49 @@ export const rpcContract = defineRpcContract({
   thread_archive: {
     input: threadRef.extend({ archived: z.boolean() }),
     output: z.object({ ok: z.boolean() }),
+  },
+
+  /** Every project on every machine, for the New thread picker. */
+  new_thread_targets: { input: z.null(), output: newThreadTargetsSchema },
+  /**
+   * Add a project's folder on a machine here, once, before a new thread there:
+   * as a folder of the project here (projectId), or as a new project.
+   */
+  new_thread_prepare: {
+    input: z.object({
+      projectId: z.string().min(1).nullable(),
+      name: z.string().min(1).max(200),
+      hostId: z.string().min(1),
+      path: z.string().min(1).max(4_000),
+    }),
+    output: z.object({ projectId: z.string() }),
+  },
+  /** An agent and model a machine can run for a project: its default there, else the machine's first agent. */
+  new_thread_execution: {
+    input: z.object({ projectId: z.string().min(1), hostId: z.string().min(1) }),
+    output: z.object({ providerId: z.string().nullable(), model: z.string().nullable() }),
+  },
+
+  // ---- For other plugins: their own counterpart on a connected computer's bb ----
+  /** The connected computers, for a plugin that reaches its counterpart on them (peer_plugin_rpc). */
+  peer_plugin_servers: { input: z.null(), output: z.object({ servers: z.array(pluginServerSchema) }) },
+  /**
+   * Call one of the calling plugin's own rpc methods on a connected computer's
+   * bb (the plugin with the same id there), with this computer's machine
+   * credential, which stays in Peers. Only plugins may call it. A failure there
+   * comes back as `error`, with bb's error code when it sent one
+   * ("plugin_not_found" when that bb does not have the plugin).
+   */
+  peer_plugin_rpc: {
+    input: z.object({
+      serverId: z.string().min(1),
+      method: z.string().regex(/^[A-Za-z0-9_.-]{1,200}$/u),
+      input: z.unknown(),
+    }),
+    output: z.object({
+      ok: z.boolean(),
+      result: z.unknown(),
+      error: z.object({ code: z.string().nullable(), status: z.number().nullable(), message: z.string() }).nullable(),
+    }),
   },
 });
