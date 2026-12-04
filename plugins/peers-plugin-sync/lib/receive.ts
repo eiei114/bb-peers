@@ -314,21 +314,36 @@ export function createReceiver(bb: BbPluginApi, deps: ReceiverDeps) {
 
   async function updateManaged(pluginId: string, version: string, current: string): Promise<void> {
     const installed = async () => (await installedRows(bb)).find((row) => row.id === pluginId)?.version ?? null;
-    // bb compares an update with the release it last checked; a tag that
-    // moved since then is refused until bb checks again.
-    await bb.sdk.plugins.checkUpdates({ pluginId }).catch(() => undefined);
-    let reason = "";
-    // In the range it tracks first; then with a range that takes this version
-    // (a newer 0.x minor is outside ^0.x).
-    for (const range of [undefined, `^${version}`]) {
+    // bb names a release by its own id (for Git, not the package version) and
+    // updates only to the release the caller names, so find this version's
+    // among the ones bb offers: in the range it tracks, or in a wider one (a
+    // newer 0.x minor is outside ^0.x).
+    const isThisVersion = (release: { label: string; version: string } | undefined) =>
+      release !== undefined && (release.version === version || release.label === version);
+    let reason = `bb here offers no update to ${version}`;
+    const entries = await bb.sdk.plugins.checkUpdates({ pluginId }).catch((cause: unknown) => {
+      reason = errorText(cause);
+      return [];
+    });
+    const entry = entries.find((candidate) => candidate.id === pluginId);
+    const attempts: { range?: string; expectedVersion?: string }[] = [];
+    if (entry !== undefined && isThisVersion(entry.candidate)) attempts.push({ expectedVersion: entry.candidate!.version });
+    if (entry?.rangeUpgrade !== undefined && isThisVersion(entry.rangeUpgrade.candidate)) {
+      attempts.push({ range: entry.rangeUpgrade.range, expectedVersion: entry.rangeUpgrade.candidate.version });
+    }
+    // Not offered as such (a release bb has not listed yet): the newest in a
+    // range that takes this version, checked below.
+    if (attempts.length === 0) attempts.push({ range: `^${version}` });
+    for (const attempt of attempts) {
       try {
-        const result = await bb.sdk.plugins.applyUpdate({ pluginId, expectedVersion: version, ...(range !== undefined ? { range } : {}) });
-        if (result.applied && result.to?.version === version) return;
-        reason = result.detail ?? `bb stayed at ${result.from.version} (${result.outcome})`;
+        const result = await bb.sdk.plugins.applyUpdate({ pluginId, ...attempt });
+        if (!result.applied) reason = result.detail ?? `bb stayed at ${result.from.label} (${result.outcome})`;
       } catch (cause) {
         reason = errorText(cause);
       }
-      if ((await installed()) === version) return;
+      const now = await installed();
+      if (now === version) return;
+      if (now !== null && now !== current) throw new Error(`bb here updated ${pluginId} to ${now}, not ${version}`);
     }
     throw new ReplaceNeeded(`bb here could not update ${pluginId} from ${current} to ${version}: ${reason}`);
   }
