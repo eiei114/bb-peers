@@ -321,7 +321,7 @@ async function sessionPeer(session: Session): Promise<PeerCredential> {
 
 /** The peer thread's project and agent, read once per session. */
 async function describeRemote(session: Session, peer: PeerCredential): Promise<void> {
-  if (session.remoteProjectId !== null) return;
+  if (session.remoteProjectId !== null && session.remoteProviderId !== null) return;
   const thread = unwrapThread(await remoteRequest(peer, "GET", threadPath(session)));
   session.remoteProjectId = str(thread.projectId) ?? null;
   session.remoteProviderId = str(thread.providerId) ?? null;
@@ -551,6 +551,43 @@ function executionFields(session: Session, options: CommandOptions, creating: bo
   return out;
 }
 
+/** Permission modes each peer agent takes ("<server>|<agent>" → modes), read now and then. */
+const permissionModeCache = new Map<string, { at: number; modes: Promise<readonly string[] | null> }>();
+
+function permissionModesOn(peer: PeerCredential, providerId: string): Promise<readonly string[] | null> {
+  const key = `${peer.id}|${providerId}`;
+  const cached = permissionModeCache.get(key);
+  if (cached !== undefined && Date.now() - cached.at < MODEL_CACHE_MS) return cached.modes;
+  const modes = remoteRequest(peer, "GET", `/api/v1/system/execution-options?${new URLSearchParams({ providerId })}`).then(
+    (body) => {
+      const provider = toExecutionOptions(body).providers.find((candidate) => candidate.id === providerId);
+      return provider === undefined || provider.permissionModes.length === 0 ? null : provider.permissionModes;
+    },
+    (cause: unknown) => {
+      permissionModeCache.delete(key);
+      log(`reading ${providerId}'s permission modes on ${peer.id} failed: ${errorText(cause)}`);
+      return null;
+    },
+  );
+  permissionModeCache.set(key, { at: Date.now(), modes });
+  return modes;
+}
+
+/**
+ * Leave out a permission mode the peer's agent does not take (TAKT takes only
+ * accept-edits and full, for one), so the peer thread keeps its own instead of
+ * refusing the message.
+ */
+async function fitPermissionMode(fields: Json, peer: PeerCredential, providerId: string | null): Promise<void> {
+  const mode = fields.permissionMode;
+  if (typeof mode !== "string" || providerId === null) return;
+  const modes = await permissionModesOn(peer, providerId);
+  if (modes !== null && !modes.includes(mode)) {
+    log(`${providerId} on ${peer.id} does not take permission mode ${mode}; the peer thread keeps its own`);
+    delete fields.permissionMode;
+  }
+}
+
 function promptText(input: readonly PromptInput[]): string {
   return input
     .filter((item): item is Extract<PromptInput, { type: "text" }> => item.type === "text")
@@ -620,6 +657,8 @@ async function createRemoteThread(
 ): Promise<void> {
   const peer = await sessionPeer(session);
   const projectId = await peerProjectFor(session, peer);
+  const fields = executionFields(session, options, true);
+  await fitPermissionMode(fields, peer, decodeTarget(options.model)?.providerId ?? null);
   const remoteInput = await remoteInputFor(session, peer, input, async () => projectId);
   const body = await remoteRequest(peer, "POST", "/api/v1/threads", {
     projectId,
@@ -628,7 +667,7 @@ async function createRemoteThread(
     origin: "sdk",
     originKind: null,
     startedOnBehalfOf: null,
-    ...executionFields(session, options, true),
+    ...fields,
   });
   session.remoteThreadId = spawnedThreadId(body);
   session.remoteProjectId = projectId;
@@ -672,6 +711,10 @@ async function sendRemote(
 ): Promise<void> {
   const peer = await sessionPeer(session);
   const fields = executionFields(session, options, false);
+  if (typeof fields.permissionMode === "string") {
+    await describeRemote(session, peer).catch((cause: unknown) => log(`reading the peer thread failed: ${errorText(cause)}`));
+  }
+  await fitPermissionMode(fields, peer, session.remoteProviderId);
   session.sending += 1;
   try {
     // A poll that reads the peer's copy of this message before it is

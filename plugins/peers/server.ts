@@ -47,6 +47,10 @@ import {
 
 export { rpcContract };
 
+/** The permission modes a Peers thread offers, narrowest first. */
+const PEER_PERMISSION_MODES = ["accept-edits", "auto", "full"] as const;
+type PeerPermissionMode = (typeof PEER_PERMISSION_MODES)[number];
+
 const THREAD_PAGE = 80;
 const PING_MS = 25_000;
 const REDISCOVER_MS = 60_000;
@@ -121,7 +125,7 @@ export default async function plugin(bb: BbPluginApi) {
       supportsManualCompaction: false,
       supportsThreadArchive: false,
       supportsThreadRename: false,
-      permissionModes: ["accept-edits", "auto", "full"],
+      permissionModes: [...PEER_PERMISSION_MODES],
       reasoningLevels: ["none", "low", "medium", "high", "xhigh", "max"],
     },
     composerActions: [],
@@ -452,8 +456,30 @@ export default async function plugin(bb: BbPluginApi) {
     }
   }
 
-  /** The model the peer thread last ran with, else its agent's default there. */
-  async function peerModelOf(peer: PeerCredential, threadId: string, providerId: string, projectId: string) {
+  /**
+   * The model and permission mode the peer thread last ran with, else its
+   * agent's default model there and the narrowest mode both sides take.
+   */
+  async function peerExecutionOf(peer: PeerCredential, threadId: string, providerId: string, projectId: string) {
+    const { model, permissionMode } = await lastExecutionOf(peer, threadId);
+    if (model !== null && permissionMode !== null) return { model, permissionMode };
+    try {
+      const options = await executionOptions(peer, { projectId, providerId });
+      const modes = options.providers.find((provider) => provider.id === providerId)?.permissionModes ?? [];
+      return {
+        model: model ?? (options.models.find((candidate) => candidate.isDefault) ?? options.models[0])?.id ?? null,
+        permissionMode: permissionMode ?? PEER_PERMISSION_MODES.find((mode) => modes.includes(mode)) ?? null,
+      };
+    } catch {
+      return { model, permissionMode };
+    }
+  }
+
+  /** What the peer thread's latest turn asked for. */
+  async function lastExecutionOf(
+    peer: PeerCredential,
+    threadId: string,
+  ): Promise<{ model: string | null; permissionMode: PeerPermissionMode | null }> {
     try {
       const timeline = await remoteRequest(peer, "GET", `${threadPath(threadId, "/timeline")}?segmentLimit=1&deferContent=true`);
       let end =
@@ -465,20 +491,21 @@ export default async function plugin(bb: BbPluginApi) {
         const events = asArray(await remoteRequest(peer, "GET", `${threadPath(threadId, "/events")}?afterSeq=${after}&limit=100`));
         for (const event of events.reverse()) {
           if (event.type !== "client/turn/requested") continue;
-          const data = event.data as { execution?: { model?: unknown } } | undefined;
-          if (typeof data?.execution?.model === "string" && data.execution.model !== "") return data.execution.model;
+          const data = event.data as { execution?: { model?: unknown; permissionMode?: unknown } } | undefined;
+          const model = data?.execution?.model;
+          if (typeof model !== "string" || model === "") continue;
+          const mode = data?.execution?.permissionMode;
+          return {
+            model,
+            permissionMode: PEER_PERMISSION_MODES.find((candidate) => candidate === mode) ?? null,
+          };
         }
         end = after;
       }
     } catch {
-      // fall back to the agent's default
+      // fall back to the agent's defaults
     }
-    try {
-      const options = await executionOptions(peer, { projectId, providerId });
-      return (options.models.find((model) => model.isDefault) ?? options.models[0])?.id ?? null;
-    } catch {
-      return null;
-    }
+    return { model: null, permissionMode: null };
   }
 
   async function mirrorThread(peer: PeerCredential, remoteThreadId: string) {
@@ -522,7 +549,7 @@ export default async function plugin(bb: BbPluginApi) {
       // personal project can hold it.
       local ??= { id: PERSONAL_PROJECT_ID };
     }
-    const model = await peerModelOf(peer, remoteThreadId, providerId, remoteProjectId);
+    const { model, permissionMode } = await peerExecutionOf(peer, remoteThreadId, providerId, remoteProjectId);
     if (model === null) throw new Error("Could not tell which model that thread runs on");
     // The agent, its files and its workspace stay on the peer. bb still gives
     // every thread an environment, so this one gets the project's existing
@@ -537,6 +564,9 @@ export default async function plugin(bb: BbPluginApi) {
           : { type: "host", hostId, workspace: { type: "unmanaged", path: null } },
       providerId: PEERS_PROVIDER_ID,
       model: encodeTarget({ serverId: peer.id, providerId, model }),
+      // The mode it runs with there, so the next message here does not ask
+      // for one its agent refuses (TAKT takes only accept-edits and full).
+      ...(permissionMode === null ? {} : { permissionMode }),
       ...(typeof title === "string" ? { title } : {}),
       input: [{ type: "text", text: attachMessage(peer.id, remoteThreadId), mentions: [], visibility: "agent-only" }],
     } as unknown as Parameters<typeof bb.sdk.threads.spawn>[0]);

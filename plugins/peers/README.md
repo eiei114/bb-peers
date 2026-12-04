@@ -184,10 +184,13 @@ daemon. Starting a Peers thread starts one on the peer, in the project with
 the same git remote (or name); each message is sent there, and the bridge
 follows that thread's events and replays them here as the thread's own turns,
 items and requests. Approvals and questions the peer's agent raises appear
-here and your answer goes back. Opening a peer thread here binds a new local
-thread to it and replays its history first; a thread without a matching
-project here opens in Personal. The peer's agent works in the peer's
-workspace; the local thread's environment is only a placeholder bb requires.
+here and your answer goes back. A permission mode the peer's agent does not
+take (TAKT takes only accept-edits and full) is not sent, so the peer thread
+keeps its own. Opening a peer thread here binds a new local thread to it, with
+the permission mode it runs with there, and replays its history first; a
+thread without a matching project here opens in Personal. The peer's agent
+works in the peer's workspace; the local thread's environment is only a
+placeholder bb requires.
 
 **New thread in…** lists this bb's projects on each machine they have a
 folder on (`hosts.list`, `projects.list`), and asks each connected
